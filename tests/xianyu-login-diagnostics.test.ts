@@ -7,6 +7,7 @@ import { cli, useTempHome } from './helpers.js'
 vi.mock('../src/core/login.js', async (actual) => ({ ...(await actual<object>()), showQrcode: vi.fn() }))
 const marker = 'PRIVATE_FIXTURE'
 const response = (body: unknown, status = 200, headers: Record<string, string> = {}) => ({ body, status, headers })
+const safe = '/newlogin/safe/ivCheckLogin.htm'
 const callback = '/iv/ivCheckLogin.htm'
 const complete = (url: unknown) => response({ content: { code: 3, url } })
 function fixture() {
@@ -23,6 +24,58 @@ function fixture() {
 
 describe('扫码登录诊断（CLI 离线回放）', () => {
   useTempHome()
+  it.each([
+    [7, response({ content: { code: -1, url: safe } }), 'VERIFY_POLL'],
+    [8, response(marker, 403), 'CALLBACK_REQUEST'],
+    [8, response(marker, 302, { location: 'https://example.org/' + marker }), 'CALLBACK_REQUEST'],
+    [8, response(marker, 302, { location: '/iv/next?htoken=other' }), 'CALLBACK_REQUEST'],
+    [10, response({ ret: ['SUCCESS'], data: {} }), 'IDENTITY_CHECK'],
+    [10, response({ ret: ['SUCCESS'], data: { uid: '999' } }), 'IDENTITY_CHECK'],
+  ] as const)('safe 回调拒绝后停止且不保存 #%#', async (index, row, stage) => {
+    const c = fixture()
+    c.responses[7] = complete(safe + '?havana_iv_token=' + marker)
+    c.responses[index] = row
+    const { result, requests } = await replay(c, () => cli('xianyu', 'auth', 'login', '--verbose'))
+    expect(result?.env.error.detail.stage).toBe(stage)
+    expect(requests).toHaveLength(index + 1)
+    expect(JSON.stringify(result)).not.toContain(marker)
+    expect(await readCredential('xianyu', 'web', 'default')).toBeFalsy()
+  })
+  it.each([safe + '?htoken=' + marker, 'https://passport.goofish.com' + safe + '?havana_iv_token=' + marker])(
+    '同轮官方 safe 回调 #%#',
+    async (url) => {
+      const c = fixture()
+      c.responses[7] = complete(url)
+      const { result, requests } = await replay(c, () => cli('xianyu', 'auth', 'login', '--verbose'))
+      expect(result?.code).toBe(0)
+      expect(requests[8]?.url).toBe(new URL(url, 'https://passport.goofish.com').href)
+      expect(JSON.stringify(result)).not.toContain(marker)
+      expect(await readCredential('xianyu', 'web', 'default')).toBeTruthy()
+    },
+  )
+  it.each([
+    safe + '/',
+    safe + '#fragment',
+    safe.replace('.htm', '.do'),
+    safe.replace('safe', 'SAFE'),
+    safe.replace('safe', 'other/../safe'),
+    safe.replace('safe', '%73afe'),
+    safe.replace('safe/', 'safe\\'),
+    'https://example.org' + safe,
+    'https://user@passport.goofish.com' + safe,
+    'http://passport.goofish.com' + safe,
+    safe + '?htoken=other',
+    safe + '?htoken=' + marker + '&htoken=' + marker,
+  ])('拒绝非规范或冲突的 safe 回调 #%#', async (url) => {
+    const c = fixture()
+    c.responses[7] = complete(url)
+    const { result, requests } = await replay(c, () => cli('xianyu', 'auth', 'login', '--verbose'))
+    expect(result?.code).toBe(5)
+    expect(result?.env.error.detail.stage).toBe('CALLBACK_VALIDATE')
+    expect(requests).toHaveLength(8)
+    expect(JSON.stringify(result)).not.toContain(marker)
+    expect(await readCredential('xianyu', 'web', 'default')).toBeFalsy()
+  })
   it.each([
     ['/iv/mini/ivCheckLogin.htm', 'IV_MINI_LEAF'],
     ['/iv/' + marker + '/ivCheckLogin.do', 'IV_NESTED_LEAF'],

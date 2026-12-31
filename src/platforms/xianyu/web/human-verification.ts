@@ -4,6 +4,7 @@ import { LoginDiagnostic } from './login-diagnostic.js'
 import { poll, showQrcode } from '../../../core/login.js'
 import { PASSPORT, UA } from './profile.js'
 const origin = new URL(PASSPORT).origin
+const safeCallback = '/newlogin/safe/ivCheckLogin.htm'
 
 function checkedURL(diag: LoginDiagnostic, raw: string, base = PASSPORT) {
   if (!URL.canParse(raw, base)) throw diag.fail('INVALID_URL')
@@ -129,6 +130,16 @@ export async function completeHumanVerification(ctx: HandlerContext, x: Xianyu, 
         if (typeof result.content.url !== 'string' || !result.content.url.trim()) throw diag.fail('CALLBACK_MISSING')
         const callback = checkedURL(diag, result.content.url, check.href)
         checkSession(callback)
+        if (callback.pathname === safeCallback) {
+          // Only accept a literal endpoint returned by this session's successful poll.
+          // URL parsing alone would also accept dot segments and backslashes.
+          const raw: string = result.content.url
+          const endpoint = raw.split('?', 1)[0]
+          if ((endpoint !== safeCallback && endpoint !== origin + safeCallback) || raw.includes('#') || /[\x00-\x20\x7f]/.test(raw))
+            throw diag.blockedCallback(callback.pathname)
+          if (callback.searchParams.getAll('htoken').length > 1) throw diag.fail('SESSION_CHANGED')
+          return callback.href
+        }
         if (callback.origin !== origin || !/^\/(?:iv\/|newlogin\/)?ivCheckLogin(?:\.htm|\.do)?$/.test(callback.pathname))
           throw diag.blockedCallback(callback.pathname)
         return callback.href
@@ -143,4 +154,5 @@ export async function completeHumanVerification(ctx: HandlerContext, x: Xianyu, 
   diag.stage = 'CALLBACK_SESSION'
   if (!x.myId) throw diag.fail('SESSION_MISSING')
   ctx.log.info('官方额外验证已完成，正在检查登录状态')
+  return { requireExplicitIdentity: new URL(finalURL).pathname === safeCallback }
 }

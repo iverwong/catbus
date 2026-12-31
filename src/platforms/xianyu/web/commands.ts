@@ -65,8 +65,9 @@ async function qrcodeLogin(ctx: Ctx, diag: LoginDiagnostic) {
   // CONFIRMED 响应的 Set-Cookie 里一般已经有 unb 等登录态；有 token 时再走一次 login.do
   diag.stage = 'TOKEN_LOGIN'
   const token = confirmed.token || confirmed.lgToken
+  let requireExplicitIdentity = false
   if (['1', 'true'].includes(String(confirmed.iframeRedirect)) || (!token && confirmed.iframeRedirectUrl))
-    await completeHumanVerification(ctx, x, confirmed.iframeRedirectUrl, diag)
+    requireExplicitIdentity = (await completeHumanVerification(ctx, x, confirmed.iframeRedirectUrl, diag)).requireExplicitIdentity
   else if (token) {
     const response = await api.loginByToken(x, token, cna)
     if (response.status !== 200) throw diag.fail('HTTP_REJECTED', 'AUTH_REQUIRED')
@@ -81,6 +82,8 @@ async function qrcodeLogin(ctx: Ctx, diag: LoginDiagnostic) {
   if (beforeRefresh && beforeRefresh !== id) throw diag.fail('SESSION_CHANGED', 'AUTH_REQUIRED')
   diag.stage = 'IDENTITY_CHECK'
   const me = (await api.refreshToken(x)).data
+  // A safe callback must be confirmed by the signed response, without the cookie fallback.
+  if (requireExplicitIdentity && (me?.userId ?? me?.userID ?? me?.uid) == null) throw diag.fail('IDENTITY_MISMATCH', 'AUTH_REQUIRED')
   if (id !== x.myId || norm.me(me, x.me()).id !== id) throw diag.fail('IDENTITY_MISMATCH', 'AUTH_REQUIRED')
   diag.stage = 'SAVE'
   return completeLogin(ctx, x)
