@@ -1,0 +1,87 @@
+import { describe, it, expect, vi } from 'vitest'
+import { readCredential } from '../src/core/auth-store.js'
+import { loadCase, replay } from './golden.js'
+import { cli, useTempHome } from './helpers.js'
+
+// Simulate the two official QR displays without emitting terminal art or writing images.
+vi.mock('../src/core/login.js', async (actual) => ({ ...(await actual<object>()), showQrcode: vi.fn() }))
+const marker = 'PRIVATE_FIXTURE'
+const response = (body: unknown, status = 200, headers: Record<string, string> = {}) => ({ body, status, headers })
+const callback = '/iv/ivCheckLogin.htm'
+const complete = (url: unknown) => response({ content: { code: 3, url } })
+function fixture() {
+  const c = loadCase('xianyu', 'qrcode_login')
+  const form = Object.fromEntries(new URL(c.requests[4]!.url).searchParams)
+  c.responses[3]!.body = 'window.viewData=' + JSON.stringify({ loginFormData: { ...form, _csrf_token: marker } }) + ';'
+  c.responses[5]!.body = {
+    content: { data: { qrCodeStatus: 'CONFIRMED', iframeRedirect: true, iframeRedirectUrl: '/iv/mini/normal_validate.htm?htoken=' + marker } },
+  }
+  c.responses.splice(6, 0, response('new Qrcode({text:"placeholder"})'), complete(callback))
+  c.responses.push(response({ ret: ['SUCCESS'], data: { userId: '2200000001' } }))
+  return c
+}
+
+describe('扫码登录诊断（CLI 离线回放）', () => {
+  useTempHome()
+  it.each([
+    [10, response({ ret: ['FAIL_SYS_TRAFFIC_LIMIT::' + marker] }), 'IDENTITY_CHECK', 'RATE_LIMITED'],
+    [7, response(marker), 'VERIFY_POLL', 'STATUS_INVALID_JSON'],
+    [7, response({ content: { message: marker } }), 'VERIFY_POLL', 'STATUS_MISSING'],
+    [7, response({ content: { code: marker } }), 'VERIFY_POLL', 'STATUS_UNRECOGNIZED'],
+    [7, response(marker, 403), 'VERIFY_POLL', 'HTTP_REJECTED'],
+    [7, complete(null), 'CALLBACK_VALIDATE', 'CALLBACK_MISSING'],
+    [7, complete('https://[' + marker), 'CALLBACK_VALIDATE', 'INVALID_URL'],
+    [7, complete('https://example.org/iv/ivCheckLogin.htm?x=' + marker), 'CALLBACK_VALIDATE', 'ORIGIN_BLOCKED'],
+    [7, complete('/iv/' + marker), 'CALLBACK_VALIDATE', 'PATH_BLOCKED'],
+    [7, complete(callback + '?htoken=other'), 'CALLBACK_VALIDATE', 'SESSION_CHANGED'],
+    [8, response(marker, 302, { location: '/iv/next?htoken=other' }), 'CALLBACK_REQUEST', 'SESSION_CHANGED'],
+    [8, response(marker, 302, { location: 'https://example.org/' + marker }), 'CALLBACK_REQUEST', 'ORIGIN_BLOCKED'],
+    [8, response(marker, 302), 'CALLBACK_REQUEST', 'REDIRECT_MISSING'],
+    [8, response(marker, 403), 'CALLBACK_REQUEST', 'HTTP_REJECTED'],
+    [10, response({ ret: ['FAIL_SYS_USER_VALIDATE::' + marker], data: { url: marker } }), 'IDENTITY_CHECK', 'CHALLENGE_REQUIRED'],
+  ] as const)('诊断 #%#', async (index, row, stage, reason) => {
+    const c = fixture()
+    c.responses[index] = row
+    const { requests, result, error } = await replay(c, () => cli('xianyu', 'auth', 'login', '--verbose'))
+    if (error) throw error
+    expect(result?.code).toBe(5)
+    expect(result?.env.error).toEqual({ code: 'RISK_CONTROL', message: '闲鱼扫码登录未完成，请检查官方页面', hint: null, detail: { stage, reason } })
+    expect(result?.stdout).not.toContain(marker)
+    expect(result?.stderr).not.toContain(marker)
+    expect(requests).toHaveLength(index + 1)
+    expect(await readCredential('xianyu', 'web', 'default')).toBeFalsy()
+  })
+  it.each([
+    [response(marker, 403), 'HTTP_REJECTED', 7],
+    [response({}, 200, { 'set-cookie': 'unb=999; Domain=.goofish.com; Path=/' }), 'SESSION_CHANGED', 3],
+  ] as const)('刷新异常立即停止 #%#', async (row, reason, exit) => {
+    const c = fixture()
+    c.responses[9] = row
+    const { result, requests } = await replay(c, () => cli('xianyu', 'auth', 'login'))
+    expect(result?.code).toBe(exit)
+    expect(result?.env.error.detail).toEqual({ stage: 'SESSION_REFRESH', reason })
+    expect(requests).toHaveLength(10)
+    expect(await readCredential('xianyu', 'web', 'default')).toBeFalsy()
+  })
+  it('轮询网络异常不回显 URL，也不重试', async () => {
+    const c = fixture()
+    c.responses.length = 7
+    const { result, requests } = await replay(c, () => cli('xianyu', 'auth', 'login', '--verbose'))
+    expect(result?.env.error.detail).toEqual({ stage: 'VERIFY_POLL', reason: 'REQUEST_FAILED' })
+    expect(JSON.stringify(result)).not.toContain(marker)
+    expect(requests).toHaveLength(8)
+  })
+  it('回调未取得登录态，不能落盘', async () => {
+    const c = fixture()
+    c.responses[5]!.headers = {}
+    c.responses[8] = response('OK')
+    const { result } = await replay(c, () => cli('xianyu', 'auth', 'login'))
+    expect(result?.env.error.detail).toEqual({ stage: 'CALLBACK_SESSION', reason: 'SESSION_MISSING' })
+    expect(await readCredential('xianyu', 'web', 'default')).toBeFalsy()
+  })
+  it('同源合法回调和身份校验完成后才保存', async () => {
+    const { result } = await replay(fixture(), () => cli('xianyu', 'auth', 'login'))
+    expect(result?.code).toBe(0)
+    expect(await readCredential('xianyu', 'web', 'default')).toBeTruthy()
+  })
+})

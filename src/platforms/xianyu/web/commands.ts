@@ -1,3 +1,4 @@
+import { LoginDiagnostic } from './login-diagnostic.js'
 import { newest, summaries } from './conversations.js'
 import { completeHumanVerification } from './human-verification.js'
 import { GUEST } from '../../../core/auth-store.js'
@@ -32,44 +33,56 @@ async function completeLogin(ctx: Ctx, x: Xianyu) {
 }
 
 /** 扫码登录（上游 qrcode_login）。 */
-async function qrcodeLogin(ctx: Ctx) {
+async function qrcodeLogin(ctx: Ctx, diag: LoginDiagnostic) {
   const x = new Xianyu({ ...ctx, account: GUEST, credential: freshCredential(ctx, 'qrcode') })
   await x.buildInitialCookies()
   const cna = x.jar.get('cna', COOKIE_DOMAIN) ?? x.jar.get('cna', '.mmstat.com') ?? ''
+  diag.stage = 'FORM'
   const init = await api.miniLogin(x)
-  if (init.status !== 200) throw new CatbusError('AUTH_REQUIRED', '登录页面异常')
+  if (init.status !== 200) throw diag.fail('HTTP_REJECTED', 'AUTH_REQUIRED')
   const form = api.parseLoginForm(await init.text())
+  diag.stage = 'QR_CREATE'
   const qr = await api.qrGenerate(x, form)
+  diag.stage = 'QR_DISPLAY'
   await showQrcode(ctx, qr.codeContent, '请用闲鱼 App 扫码（左上角 → 扫一扫）并确认')
+  diag.stage = 'QR_POLL'
   let last = ''
   const confirmed = await poll(
     async () => {
       const d = await api.qrQuery(x, form, cna, qr).catch(() => {
-        throw new CatbusError('AUTH_REQUIRED', '无法查询扫码状态')
+        throw diag.fail('REQUEST_FAILED', 'AUTH_REQUIRED')
       })
       const status = String(d.qrCodeStatus ?? '')
       if (status !== last && ['SCANNED', 'SCANED'].includes(status)) ctx.log.info('已扫码，请在手机上确认')
       last = status
       if (status === 'CONFIRMED') return d
-      if (!['NEW', 'WAITING', 'SCANED', 'SCANNED', 'EXPIRED'].includes(status)) throw new CatbusError('AUTH_REQUIRED', '扫码已停止')
-      if (status === 'EXPIRED') throw new CatbusError('AUTH_REQUIRED', '二维码已过期', { hint: '重新执行 catbus xianyu auth login' })
+      if (!['NEW', 'WAITING', 'SCANED', 'SCANNED', 'EXPIRED'].includes(status)) throw diag.fail('STATUS_UNRECOGNIZED', 'AUTH_REQUIRED')
+      if (status === 'EXPIRED') throw diag.fail('QR_EXPIRED', 'AUTH_REQUIRED')
       return undefined
     },
     { interval: 3000, timeout: 120_000, what: '扫码' },
   )
   // CONFIRMED 响应的 Set-Cookie 里一般已经有 unb 等登录态；有 token 时再走一次 login.do
+  diag.stage = 'TOKEN_LOGIN'
   const token = confirmed.token || confirmed.lgToken
   if (['1', 'true'].includes(String(confirmed.iframeRedirect)) || (!token && confirmed.iframeRedirectUrl))
-    await completeHumanVerification(ctx, x, confirmed.iframeRedirectUrl)
+    await completeHumanVerification(ctx, x, confirmed.iframeRedirectUrl, diag)
   else if (token) {
     const response = await api.loginByToken(x, token, cna)
-    if (response.status !== 200) throw new CatbusError('AUTH_REQUIRED', '登录请求被拒绝')
+    if (response.status !== 200) throw diag.fail('HTTP_REJECTED', 'AUTH_REQUIRED')
   } else if (!x.myId) throw new CatbusError('AUTH_REQUIRED', '扫码超时，未完成登录', { hint: '重新执行 catbus xianyu auth login' })
   // 登录后 _m_h5_tk 会变，空签名调一次 mtop 刷新
-  await x.http.request(unsignedMtop('mtop.idle.web.user.page.nav'))
+  diag.stage = 'SESSION_REFRESH'
+  const beforeRefresh = x.myId
+  const refresh = await x.http.request(unsignedMtop('mtop.idle.web.user.page.nav'))
+  if (refresh.status < 200 || refresh.status >= 300) throw diag.fail('HTTP_REJECTED', 'UPSTREAM')
   const id = x.myId
+  if (!id) throw diag.fail('SESSION_MISSING', 'AUTH_REQUIRED')
+  if (beforeRefresh && beforeRefresh !== id) throw diag.fail('SESSION_CHANGED', 'AUTH_REQUIRED')
+  diag.stage = 'IDENTITY_CHECK'
   const me = (await api.refreshToken(x)).data
-  if (!id || id !== x.myId || norm.me(me, x.me()).id !== id) throw new CatbusError('AUTH_REQUIRED', '登录会话不一致')
+  if (id !== x.myId || norm.me(me, x.me()).id !== id) throw diag.fail('IDENTITY_MISMATCH', 'AUTH_REQUIRED')
+  diag.stage = 'SAVE'
   return completeLogin(ctx, x)
 }
 
@@ -87,11 +100,11 @@ export async function authLogin(ctx: Ctx) {
     }
     return completeLogin(ctx, x)
   }
+  const diag = new LoginDiagnostic()
   try {
-    return await qrcodeLogin(ctx)
+    return await qrcodeLogin(ctx, diag)
   } catch (err) {
-    if (err instanceof CatbusError) throw new CatbusError(err.code, '闲鱼扫码登录未完成，请检查官方页面')
-    throw new CatbusError('AUTH_REQUIRED', '扫码登录失败')
+    throw diag.sanitize(err)
   }
 }
 
