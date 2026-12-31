@@ -44,14 +44,40 @@ type Reason =
   | 'CHALLENGE_REQUIRED'
   | 'FAILED'
 
+// 仅分类已拒绝的 pathname。不得把分类结果用于决定是否发请求。
+// 只返回固定字面量，不解码、截取、哈希或保留任何输入片段。
+function blockedPathClass(path: string) {
+  if (path.includes('%')) return 'ENCODED'
+  if (path.includes('//')) return 'REPEATED_SEPARATOR'
+  if (/\/ivCheckLogin(?:\.htm|\.do)?\/$/.test(path)) return 'TRAILING_SLASH'
+  if (/\/ivCheckLogin(?:\.htm|\.do)?$/.test(path)) {
+    if (path.startsWith('/iv/mini/')) return 'IV_MINI_LEAF'
+    if (path.startsWith('/iv/')) return 'IV_NESTED_LEAF'
+    if (path.startsWith('/newlogin/')) return 'NEWLOGIN_NESTED_LEAF'
+    return 'OTHER_PREFIX_LEAF'
+  }
+  if (/\/ivCheckLogin(?:\.htm|\.do)?$/i.test(path)) return 'CASE_VARIANT'
+  if (/\/ivCheckLogin\.[^/]+$/.test(path)) return 'SUFFIX_VARIANT'
+  if (path.includes('ivCheckLogin')) return 'EMBEDDED_NAME'
+  return 'OTHER'
+}
+
 // 每次登录独立记录阶段。禁止透传上游 message、detail、cause 或响应字段。
 class LoginFailure extends CatbusError {}
 
+const message = '闲鱼扫码登录未完成，请检查官方页面'
+
 export class LoginDiagnostic {
+  blockedCallback(pathname: string) {
+    return new LoginFailure('RISK_CONTROL', message, {
+      detail: { stage: 'CALLBACK_VALIDATE', reason: 'PATH_BLOCKED', path_class: blockedPathClass(pathname) },
+    })
+  }
+
   stage: Stage = 'INIT'
 
   fail(reason: Reason, code: ErrorCode = 'RISK_CONTROL') {
-    return new LoginFailure(code, '闲鱼扫码登录未完成，请检查官方页面', {
+    return new LoginFailure(code, message, {
       detail: { stage: this.stage, reason },
     })
   }

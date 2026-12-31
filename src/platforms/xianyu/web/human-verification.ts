@@ -130,7 +130,7 @@ export async function completeHumanVerification(ctx: HandlerContext, x: Xianyu, 
         const callback = checkedURL(diag, result.content.url, check.href)
         checkSession(callback)
         if (callback.origin !== origin || !/^\/(?:iv\/|newlogin\/)?ivCheckLogin(?:\.htm|\.do)?$/.test(callback.pathname))
-          throw diag.fail('PATH_BLOCKED')
+          throw diag.blockedCallback(callback.pathname)
         return callback.href
       }
       if (!['0', '1', '2'].includes(code)) throw diag.fail('STATUS_UNRECOGNIZED')

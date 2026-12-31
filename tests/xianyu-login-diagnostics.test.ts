@@ -24,6 +24,31 @@ function fixture() {
 describe('扫码登录诊断（CLI 离线回放）', () => {
   useTempHome()
   it.each([
+    ['/iv/mini/ivCheckLogin.htm', 'IV_MINI_LEAF'],
+    ['/iv/' + marker + '/ivCheckLogin.do', 'IV_NESTED_LEAF'],
+    ['/newlogin/' + marker + '/ivCheckLogin', 'NEWLOGIN_NESTED_LEAF'],
+    ['/' + marker + '/ivCheckLogin.htm', 'OTHER_PREFIX_LEAF'],
+    ['/iv/ivCheckLogin.' + marker, 'SUFFIX_VARIANT'],
+    ['/iv/ivchecklogin.htm', 'CASE_VARIANT'],
+    ['/iv/ivCheckLogin.do/', 'TRAILING_SLASH'],
+    ['/iv//ivCheckLogin', 'REPEATED_SEPARATOR'],
+    ['/iv/%69vCheckLogin.htm', 'ENCODED'],
+    ['/iv/ivCheckLogin/' + marker, 'EMBEDDED_NAME'],
+    ['/iv/' + marker, 'OTHER'],
+  ])('拒绝路径只输出固定类别 #%#', async (path, category) => {
+    const c = fixture()
+    c.responses[7] = complete(path + '?next=ivCheckLogin&x=' + marker + '#' + marker)
+    const { requests, result, error } = await replay(c, () => cli('xianyu', 'auth', 'login', '--verbose'))
+    if (error) throw error
+    expect(result?.code).toBe(5)
+    expect(result?.env.error.detail).toEqual({ stage: 'CALLBACK_VALIDATE', reason: 'PATH_BLOCKED', path_class: category })
+    expect(result?.env.error.code).toBe('RISK_CONTROL')
+    expect(JSON.stringify(result)).not.toContain(marker)
+    expect(JSON.stringify(result)).not.toContain(path)
+    expect(requests).toHaveLength(8)
+    expect(await readCredential('xianyu', 'web', 'default')).toBeFalsy()
+  })
+  it.each([
     [10, response({ ret: ['FAIL_SYS_TRAFFIC_LIMIT::' + marker] }), 'IDENTITY_CHECK', 'RATE_LIMITED'],
     [7, response(marker), 'VERIFY_POLL', 'STATUS_INVALID_JSON'],
     [7, response({ content: { message: marker } }), 'VERIFY_POLL', 'STATUS_MISSING'],
@@ -32,7 +57,6 @@ describe('扫码登录诊断（CLI 离线回放）', () => {
     [7, complete(null), 'CALLBACK_VALIDATE', 'CALLBACK_MISSING'],
     [7, complete('https://[' + marker), 'CALLBACK_VALIDATE', 'INVALID_URL'],
     [7, complete('https://example.org/iv/ivCheckLogin.htm?x=' + marker), 'CALLBACK_VALIDATE', 'ORIGIN_BLOCKED'],
-    [7, complete('/iv/' + marker), 'CALLBACK_VALIDATE', 'PATH_BLOCKED'],
     [7, complete(callback + '?htoken=other'), 'CALLBACK_VALIDATE', 'SESSION_CHANGED'],
     [8, response(marker, 302, { location: '/iv/next?htoken=other' }), 'CALLBACK_REQUEST', 'SESSION_CHANGED'],
     [8, response(marker, 302, { location: 'https://example.org/' + marker }), 'CALLBACK_REQUEST', 'ORIGIN_BLOCKED'],
