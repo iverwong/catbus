@@ -26,6 +26,7 @@ describe('扫码登录诊断（CLI 离线回放）', () => {
   it.each([
     ['/iv/mini/ivCheckLogin.htm', 'IV_MINI_LEAF'],
     ['/iv/' + marker + '/ivCheckLogin.do', 'IV_NESTED_LEAF'],
+    ['/newlogin/qrcode/ivCheckLogin.do', 'NEWLOGIN_NESTED_LEAF'],
     ['/newlogin/' + marker + '/ivCheckLogin', 'NEWLOGIN_NESTED_LEAF'],
     ['/' + marker + '/ivCheckLogin.htm', 'OTHER_PREFIX_LEAF'],
     ['/iv/ivCheckLogin.' + marker, 'SUFFIX_VARIANT'],

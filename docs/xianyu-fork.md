@@ -1,6 +1,6 @@
-# Catbus 闲鱼维护版 0.3.0-iver.4 候选版
+# Catbus 闲鱼维护版 0.3.0-iver.5 候选版
 
-详见 [扫码登录诊断变更](xianyu-login-iver4.md)。仅供 Dot 云电脑候选验收，不自动部署。
+详见 [公开回调声明检查](xianyu-login-iver5.md)。本版只需匿名检查，跳过下方常规账号验收，不部署。
 基于 cv-cat/catbus 的 v0.3.0（87dfce4），维护分支 iver/0.3.0。沿用 MIT 许可、原命令入口、凭证格式、账号隔离及签名客户端。没有新增运行时依赖。参考 DoLovya/pyxianyu 6d66603（MIT）和 EarthChen/xianyu-sdk-ts abbc1ce（package.json 声明 MIT，未见独立许可证），只核对接口，没有引入其源码或运行时。
 
 ## 安装与回滚
@@ -9,7 +9,7 @@
 
 ```sh
 sha256sum -c SHA256SUMS
-npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.4.tgz
+npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.5.tgz
 B=./candidate/node_modules/.bin/catbus
 "$B" --version
 CATBUS_HOME="$(mktemp -d)" "$B" xianyu auth status
