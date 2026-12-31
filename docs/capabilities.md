@@ -215,7 +215,7 @@
 | msg read / revoke / delete | ✓ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | — | — | — | — |
 
 - xhs `msg list`：含群聊，群聊会话 id 为 group:<群 id>
-- xianyu `msg list`：不含离线历史目录
+- xianyu `msg list`：默认读取会话摘要，--source newest 使用实验性 WS 分页，--seconds 只监听新来信
 - x `msg list`：只取收件箱首页（最近 20 个会话），上游没有翻页
 - mteam `msg list`：只读，需要账密登录；--box 选收件箱 / 系统通知 / 发件箱
 - xhs `msg history`：单聊传对方 id，群聊传 group:<群 id>
@@ -225,6 +225,7 @@
 - xianyu `msg send`：--to 不带 --item 时按上游的默认商品建会话；--to 加 --item 就这件商品联系对方（卖家可以联系买家）
 - taobao `msg send`：--item 联系商品卖家，--conversation 回复已有会话；不支持 --to（没有按用户发起会话的接口）
 - `notice list --group`：douyin
+- `msg list --source`：xianyu
 - `msg list --seconds`：xianyu
 - `msg list --box`：mteam
 - `msg send --file`：douyin

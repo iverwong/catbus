@@ -70,9 +70,9 @@ export default definePlatform({
         'keyword suggest': 'none',
 
         'msg list': impl('partial', 'msgList', {
-          summary: '近期会话（仅连接期间收到的推送）',
-          note: '不含离线历史目录',
-          options: { seconds: z.number().int().min(1).max(60).default(5) },
+          summary: '最近会话与历史分页',
+          note: '默认读取会话摘要，--source newest 使用实验性 WS 分页，--seconds 只监听新来信',
+          options: { source: z.enum(['sync', 'newest']).optional(), seconds: z.number().int().min(1).max(60).optional() },
         }),
         'msg history': impl('full', 'msgHistory'),
         'msg send': impl('full', 'msgSend', {

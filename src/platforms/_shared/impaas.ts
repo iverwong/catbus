@@ -319,6 +319,8 @@ export class Im {
         // 注册失败（token 无效等）：等待中的请求和推送都以它结束
         const err = this.responseError('/reg', msg)
         this.failure ??= err
+        for (const waiter of this.pending.values()) waiter.reject(err)
+        this.pending.clear()
         this.readyReject(err)
         this.notify()
         return

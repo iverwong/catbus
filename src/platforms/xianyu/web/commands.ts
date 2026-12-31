@@ -1,3 +1,4 @@
+import { newest, summaries } from './conversations.js'
 import { completeHumanVerification } from './human-verification.js'
 import { GUEST } from '../../../core/auth-store.js'
 import { CatbusError } from '../../../core/errors.js'
@@ -346,6 +347,8 @@ import type { Conversation } from '../../../core/schemas.js'
 export async function msgList(ctx: Ctx) {
   const x = xianyu(ctx)
   x.requireLogin()
+  if (ctx.options.seconds == null) return ctx.options.source === 'newest' ? newest(x, ctx.cursor) : summaries(x, ctx.cursor)
+  if (ctx.options.source || ctx.cursor) throw new CatbusError('USAGE', '--seconds 不能与 --source 或 --cursor 同用')
   const im = await openIm(x, { heartbeat: true })
   const recent = new Map<string, Conversation>()
   const timer = setTimeout(() => im.close(), Number(ctx.options.seconds ?? 5) * 1000)

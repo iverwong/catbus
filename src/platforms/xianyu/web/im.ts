@@ -82,3 +82,7 @@ export function sendMsgFrame(myId: string, cid: string, toId: string, message: O
     ],
   }
 }
+
+export function newestFrame(cursor: number): Frame {
+  return { lwp: '/r/Conversation/listNewestPagination', headers: { mid: generateMid() }, body: [cursor, 20] }
+}

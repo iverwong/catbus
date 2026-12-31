@@ -411,3 +411,9 @@ export function market(x: Xianyu, method: string, payload: Record<string, unknow
   const spm = 'a21ybx.' + page + '.0.0'
   return signed(x, method, JSON.stringify(payload), API_HEADERS, { v, spmCnt: spm, spmPre: spm, logId: 'xianyu_' + page })
 }
+
+/** PC 消息中心会话摘要。首次不传翻页字段。 */
+export function sessionSync(x: Xianyu, cursor?: { sortIndex: string; sessionId: string }) {
+  const data = { sessionTypes: '[1,19,15,32,3,44,51,52,24]', fetchNum: 30, ...cursor }
+  return signed(x, 'mtop.taobao.idlemessage.pc.session.sync', JSON.stringify(data), API_HEADERS, { ...IM_SPM, v: '3.0' })
+}

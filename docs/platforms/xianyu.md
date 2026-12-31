@@ -61,7 +61,7 @@
 | `msg history` | ✓ | 会话的消息记录。 |
 | `msg send` | ✓ | 发私信；`--item` 表示联系商品的卖家或客服。`--to` 不带 `--item` 时按上游的默认商品建会话；`--to` 加 `--item` 就这件商品联系对方（卖家可以联系买家）。只支持文字和图片。 |
 | `msg listen` | ✓ | 监听新消息。持续输出 jsonl。 |
-| `msg list` | ◐ | 仅汇总监听期间的推送。 |
+| `msg list` | ◐ | 默认分页读取会话摘要。--source newest 使用实验性 WS 分页，--seconds 仅汇总新来信。 |
 | `msg read`、`msg revoke`、`msg delete` | ○ | 规划中 |
 
 ### media

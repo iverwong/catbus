@@ -636,6 +636,60 @@ describe('xianyu auth', () => {
     expect(await readCredential('xianyu','web','default')).toBeFalsy()
   })
 
+  it.each([['--cursor','bad'],['--source','newest','--cursor','0'],['--seconds','1','--source','newest']])('无效会话选项不联网 %s',async (...args)=>{
+    await writeCredential(ctxOf().credential)
+    const r=await replay(loadCase('xianyu','refresh_token'),()=>cli('xianyu','msg','list','-a','default',...args))
+    expect(r.requests).toHaveLength(0)
+    expect(r.result?.env.error.code).toBe('USAGE')
+  })
+
+  it('msg list 默认查询已有会话，保留大整数双游标，分页不调用发送接口',async()=>{
+    await writeCredential(ctxOf().credential)
+    const c=loadCase('xianyu','refresh_token')
+    const first={session:{sessionId:CID+'@goofish',lastMsgTime:1700000000000},unreadCount:2,lastMsg:{summary:'测试'}}
+    const second={sessionId:'42',unreadCount:0}
+    const position={sortIndex:'9007199254740993123',sessionId:CID}
+    const data=[{sessions:[first,first],hasMore:true,nextSessionId:CID,nextSortIndex:position.sortIndex},{sessions:[second],hasMore:false}]
+    c.responses=data.map(data=>({status:200,headers:{},body:{data,ret:['SUCCESS']}}))
+    const r=await replay(c,()=>cli('xianyu','msg','list','--all','-a','default'))
+    expect(r.result?.code).toBe(0)
+    expect(r.result?.env.data).toMatchObject([{id:CID,unread:2,last_message:'测试',peer:null},{id:'42',unread:0}])
+    expect(r.requests.map(req=>new URL(req.url).pathname)).toEqual(Array(2).fill('/h5/mtop.taobao.idlemessage.pc.session.sync/3.0/'))
+    const base={sessionTypes:'[1,19,15,32,3,44,51,52,24]',fetchNum:30}
+    expect(r.requests.map(req=>JSON.parse(new URLSearchParams(String(req.body)).get('data')!))).toEqual([base,{...base,...position}])
+  })
+
+  it.each([{}, {sessions:[],hasMore:true},{sessions:[{}]}])('摘要结构异常即停 %j',async data=>{
+    await writeCredential(ctxOf().credential)
+    const c=loadCase('xianyu','refresh_token')
+    c.responses=[{status:200,headers:{},body:{data,ret:['SUCCESS']}}]
+    const r=await replay(c,()=>cli('xianyu','msg','list','-a','default'))
+    expect(r.result?.env.error.code).toBe('UPSTREAM')
+    expect(r.requests).toHaveLength(1)
+  })
+
+  it.each(['ok','limit','stuck','denied','reject'])('WS 最近会话 %s：核对请求及关闭连接，不自动回退',async mode=>{
+    await writeCredential(ctxOf().credential)
+    const c=loadCase('xianyu','ws_history_all')
+    const script=c.result.server.slice(0,2)
+    const response=JSON.parse(script[1].data)
+    response.body=mode==='limit'?{code:'400600001'}:{userConvs:[{cid:CID+'@goofish',receiverId:PEER_ID+'@goofish',receiverNick:'test',lastMessage:{contentSummary:'hello'},unreadCount:1}],hasMore:true,nextCursor:mode==='stuck'?100:50}
+    if(mode==='denied')response.body={code:403}
+    if(mode==='reject')response.code=403
+    script[1]={...script[1],data:JSON.stringify(response)}
+    const {state,restore}=fakeConnect(script)
+    try{
+      const r=await replay(c,()=>cli('xianyu','msg','list','--source','newest','--cursor','100','-a','default'))
+      expect(r.requests).toHaveLength(1)
+      expect(state.closed).toBe(true)
+      expect(state.sent.map(s=>JSON.parse(s)).filter(f=>f.lwp?.startsWith('/r/')&&f.lwp!=='/r/SyncStatus/ackDiff')).toMatchObject([{lwp:'/r/Conversation/listNewestPagination',body:[100,20]}])
+      if(mode==='ok'){
+        expect(r.result?.env.data).toMatchObject([{id:CID,peer:{id:PEER_ID},last_message:'hello',unread:1}])
+        expect(r.result?.env.page).toEqual({cursor:'50',has_more:true})
+      }else expect(r.result?.env.error.code).toBe(mode==='limit'?'RISK_CONTROL':'UPSTREAM')
+    }finally{restore()}
+  })
+
   it('近期会话只接收推送，连接按时关闭', async()=>{
     await writeCredential(ctxOf().credential)
     const c=loadCase('xianyu','ws_listen')
