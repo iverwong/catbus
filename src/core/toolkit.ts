@@ -20,9 +20,9 @@ export function jarOf(credential: Credential, name = 'main'): CookieJar {
 }
 
 /** 按本次调用的代理和超时创建 HTTP 客户端。 */
-export function httpClient(ctx: HandlerContext, options: Omit<ClientOptions, 'proxy' | 'timeout' | 'log'> & { scope?: string } = {}): HttpClient {
-  const { scope: name, ...rest } = options
-  return new HttpClient({ jar: jarOf(ctx.credential, name), ...rest, proxy: ctx.config.proxy, timeout: ctx.config.timeout, log: ctx.log })
+export function httpClient(ctx: HandlerContext, options: Omit<ClientOptions, 'proxy' | 'timeout' | 'log'> & { scope?: string, sensitive?: boolean } = {}): HttpClient {
+  const { scope: name, sensitive, ...rest } = options
+  return new HttpClient({ jar: jarOf(ctx.credential, name), ...rest, proxy: ctx.config.proxy, timeout: ctx.config.timeout, log: sensitive ? undefined : ctx.log })
 }
 
 /** 当前身份是否是游客。 */

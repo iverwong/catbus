@@ -1,7 +1,7 @@
 import type { HttpRequest } from '../../../core/http.js'
 import type { LocalMedia } from '../../../core/files.js'
 import { CatbusError } from '../../../core/errors.js'
-import { jsonDumps, type Pairs, pyStr, quote } from '../../../core/py.js'
+import { jsonDumps, type Pairs, pyStr } from '../../../core/py.js'
 import * as rand from '../../../core/rand.js'
 import { type MtopJson, type Xianyu } from './client.js'
 import {
@@ -168,7 +168,8 @@ export async function uploadMedia(x: Xianyu, file: LocalMedia): Promise<{ object
     headers: UPLOAD_HEADERS,
     multipart: [{ name: 'file', filename: file.filename, contentType: 'image/png', data: file.data }],
   })
-  if (!res?.object?.url) throw new CatbusError('UPSTREAM', `上传失败：${res?.message ?? res?.errorMessage ?? '响应里没有 object.url'}`, { detail: res })
+  if (!res?.object?.url)
+    throw new CatbusError('UPSTREAM', `上传失败：${res?.message ?? res?.errorMessage ?? '响应里没有 object.url'}`, { detail: res })
   return res
 }
 
@@ -210,7 +211,9 @@ export async function publish(x: Xianyu, input: PublishInput) {
   const images: ImageInfo[] = []
   for (const file of input.images) {
     const obj = (await uploadMedia(x, file)).object
-    const [width, height] = String(obj.pix).split('x').map((s) => Math.trunc(Number(s)))
+    const [width, height] = String(obj.pix)
+      .split('x')
+      .map((s) => Math.trunc(Number(s)))
     const image = { url: obj.url, height: height!, width: width! }
     images.push(image)
     data.imageInfoDOList.push(imageInfo(image))
@@ -284,7 +287,6 @@ export async function publish(x: Xianyu, input: PublishInput) {
 
 // ================================================================ 扫码登录（上游 qrcode_login）
 
-const BIZ_PARAMS = `taobaoBizLoginFrom=web&renderRefer=${quote('https://www.goofish.com/')}`
 const MINI_LOGIN = `${PASSPORT}/mini_login.htm`
 const passportHeaders = (extra: [string, string][]) => merge(SESSION_HEADERS, merge(PASSPORT_HEADERS, extra))
 
@@ -292,6 +294,7 @@ const passportHeaders = (extra: [string, string][]) => merge(SESSION_HEADERS, me
 export function miniLogin(x: Xianyu) {
   return x.http.request({
     url: MINI_LOGIN,
+    redirect: 'manual',
     query: [
       ['lang', 'zh_cn'],
       ['appName', 'xianyu'],
@@ -314,23 +317,27 @@ export function miniLogin(x: Xianyu) {
   })
 }
 
-function loginParams(csrf: string, cookie2: string): Pairs {
-  return [
-    ['appName', 'xianyu'],
-    ['fromSite', '77'],
-    ['appEntrance', 'web'],
-    ['_csrf_token', csrf],
-    ['umidToken', ''],
-    ['hsiz', cookie2],
-    ['bizParams', BIZ_PARAMS],
-    ['mainPage', 'false'],
-    ['isMobile', 'false'],
-    ['lang', 'zh_CN'],
-    ['returnUrl', ''],
-    ['umidTag', 'SERVER'],
-  ]
+export function parseLoginForm(html: string): Pairs {
+  const match = /(?:window\.|var\s+)viewData\s*=\s*(\{[\s\S]*?\});/.exec(html)
+  let form
+  try {
+    form = match && JSON.parse(match[1]!).loginFormData
+  } catch {
+    /* fail closed below */
+  }
+  if (!form || form.appName !== 'xianyu' || String(form.fromSite) !== '77' || typeof form._csrf_token !== 'string' || !form._csrf_token.trim()) {
+    throw new CatbusError('AUTH_REQUIRED', '闲鱼官方登录表单无法识别，请使用官方网页登录')
+  }
+  const fields = ['appName', 'fromSite', 'appEntrance', '_csrf_token', 'umidToken', 'hsiz', 'bizParams', 'mainPage', 'isMobile', 'lang', 'returnUrl']
+  const pairs: Pairs = fields
+    .filter((k) => Object.hasOwn(form, k) && ['string', 'number', 'boolean'].includes(typeof form[k]))
+    .map((k) => [k, form[k]])
+  // Preserve the existing Catbus server-mode field, without replacing any server-issued value.
+  if (typeof form.umidTag === 'string') pairs.push(['umidTag', form.umidTag])
+  else pairs.push(['umidTag', 'SERVER'])
+  return pairs
 }
-
+/** 生成二维码。 */
 interface QrCode {
   codeContent: string
   t: string | number
@@ -338,14 +345,15 @@ interface QrCode {
 }
 
 /** 生成二维码。 */
-export async function qrGenerate(x: Xianyu, csrf: string, cookie2: string): Promise<QrCode> {
+export async function qrGenerate(x: Xianyu, form: Pairs): Promise<QrCode> {
   const res = await x.http.json({
+    redirect: 'manual',
     url: `${PASSPORT}/newlogin/qrcode/generate.do`,
-    query: loginParams(csrf, cookie2),
+    query: form,
     headers: passportHeaders([['Referer', MINI_LOGIN]]),
   })
   const data = res?.content?.data
-  if (!data?.codeContent) throw new CatbusError('UPSTREAM', '生成二维码失败', { detail: res })
+  if (!data?.codeContent || !data.ck || data.t == null) throw new CatbusError('UPSTREAM', '生成二维码失败')
   return data
 }
 
@@ -357,12 +365,13 @@ const postHeaders = () =>
   ])
 
 /** 查询扫码状态：NEW / SCANNED / CONFIRMED / EXPIRED。 */
-export async function qrQuery(x: Xianyu, csrf: string, cookie2: string, cna: string, qr: QrCode): Promise<Record<string, any>> {
+export async function qrQuery(x: Xianyu, form: Pairs, cna: string, qr: QrCode): Promise<Record<string, any>> {
   const res = await x.http.json({
     method: 'POST',
+    redirect: 'manual',
     url: `${PASSPORT}/newlogin/qrcode/query.do?appName=xianyu&fromSite=77`,
     form: [
-      ...loginParams(csrf, cookie2),
+      ...form,
       ['navlanguage', 'en'],
       ['navUserAgent', UA],
       ['navPlatform', 'Win32'],
@@ -375,13 +384,15 @@ export async function qrQuery(x: Xianyu, csrf: string, cookie2: string, cna: str
     ],
     headers: postHeaders(),
   })
-  return res?.content?.data ?? {}
+  if (!res?.content?.data?.qrCodeStatus) throw new CatbusError('AUTH_REQUIRED', '扫码状态异常')
+  return res.content.data
 }
 
 /** 用扫码确认后的 token 完成登录。 */
 export function loginByToken(x: Xianyu, token: string, cna: string) {
   return x.http.request({
     method: 'POST',
+    redirect: 'manual',
     url: `${PASSPORT}/login_token/login.do`,
     query: [
       ['token', token],
@@ -393,4 +404,10 @@ export function loginByToken(x: Xianyu, token: string, cna: string) {
     form: [['deviceId', cna]],
     headers: postHeaders(),
   })
+}
+
+export function market(x: Xianyu, method: string, payload: Record<string, unknown>, v = '1.0') {
+  const page = method.endsWith('.search') ? 'search' : method.endsWith('.list') ? 'personal' : method.includes('idleitem') ? 'publish' : 'item'
+  const spm = 'a21ybx.' + page + '.0.0'
+  return signed(x, method, JSON.stringify(payload), API_HEADERS, { v, spmCnt: spm, spmPre: spm, logId: 'xianyu_' + page })
 }

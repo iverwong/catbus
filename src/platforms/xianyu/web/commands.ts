@@ -1,3 +1,4 @@
+import { completeHumanVerification } from './human-verification.js'
 import { GUEST } from '../../../core/auth-store.js'
 import { CatbusError } from '../../../core/errors.js'
 import { readMedia } from '../../../core/files.js'
@@ -34,30 +35,40 @@ async function qrcodeLogin(ctx: Ctx) {
   const x = new Xianyu({ ...ctx, account: GUEST, credential: freshCredential(ctx, 'qrcode') })
   await x.buildInitialCookies()
   const cna = x.jar.get('cna', COOKIE_DOMAIN) ?? x.jar.get('cna', '.mmstat.com') ?? ''
-  const cookie2 = x.jar.get('cookie2', COOKIE_DOMAIN) ?? ''
-  await api.miniLogin(x)
-  const csrf = x.jar.get('XSRF-TOKEN', 'passport.goofish.com') ?? ''
-  const qr = await api.qrGenerate(x, csrf, cookie2)
+  const init = await api.miniLogin(x)
+  if (init.status !== 200) throw new CatbusError('AUTH_REQUIRED', '登录页面异常')
+  const form = api.parseLoginForm(await init.text())
+  const qr = await api.qrGenerate(x, form)
   await showQrcode(ctx, qr.codeContent, '请用闲鱼 App 扫码（左上角 → 扫一扫）并确认')
   let last = ''
-  const token = await poll(
+  const confirmed = await poll(
     async () => {
-      const d = await api.qrQuery(x, csrf, cookie2, cna, qr)
+      const d = await api.qrQuery(x, form, cna, qr).catch(() => {
+        throw new CatbusError('AUTH_REQUIRED', '无法查询扫码状态')
+      })
       const status = String(d.qrCodeStatus ?? '')
-      if (status !== last) ctx.log.debug(`扫码状态：${status || '（空）'}`, { keys: Object.keys(d), titleMsg: d.titleMsg ?? null })
-      if (status !== last && status === 'SCANNED') ctx.log.info('已扫码，请在手机上确认')
+      if (status !== last && ['SCANNED', 'SCANED'].includes(status)) ctx.log.info('已扫码，请在手机上确认')
       last = status
-      if (status === 'CONFIRMED') return String(d.token ?? d.lgToken ?? '')
+      if (status === 'CONFIRMED') return d
+      if (!['NEW', 'WAITING', 'SCANED', 'SCANNED', 'EXPIRED'].includes(status)) throw new CatbusError('AUTH_REQUIRED', '扫码已停止')
       if (status === 'EXPIRED') throw new CatbusError('AUTH_REQUIRED', '二维码已过期', { hint: '重新执行 catbus xianyu auth login' })
       return undefined
     },
     { interval: 3000, timeout: 120_000, what: '扫码' },
   )
   // CONFIRMED 响应的 Set-Cookie 里一般已经有 unb 等登录态；有 token 时再走一次 login.do
-  if (token) await api.loginByToken(x, token, cna)
-  else if (!x.myId) throw new CatbusError('AUTH_REQUIRED', '扫码超时，未完成登录', { hint: '重新执行 catbus xianyu auth login' })
+  const token = confirmed.token || confirmed.lgToken
+  if (['1', 'true'].includes(String(confirmed.iframeRedirect)) || (!token && confirmed.iframeRedirectUrl))
+    await completeHumanVerification(ctx, x, confirmed.iframeRedirectUrl)
+  else if (token) {
+    const response = await api.loginByToken(x, token, cna)
+    if (response.status !== 200) throw new CatbusError('AUTH_REQUIRED', '登录请求被拒绝')
+  } else if (!x.myId) throw new CatbusError('AUTH_REQUIRED', '扫码超时，未完成登录', { hint: '重新执行 catbus xianyu auth login' })
   // 登录后 _m_h5_tk 会变，空签名调一次 mtop 刷新
   await x.http.request(unsignedMtop('mtop.idle.web.user.page.nav'))
+  const id = x.myId
+  const me = (await api.refreshToken(x)).data
+  if (!id || id !== x.myId || norm.me(me, x.me()).id !== id) throw new CatbusError('AUTH_REQUIRED', '登录会话不一致')
   return completeLogin(ctx, x)
 }
 
@@ -75,7 +86,12 @@ export async function authLogin(ctx: Ctx) {
     }
     return completeLogin(ctx, x)
   }
-  return qrcodeLogin(ctx)
+  try {
+    return await qrcodeLogin(ctx)
+  } catch (err) {
+    if (err instanceof CatbusError) throw new CatbusError(err.code, '闲鱼扫码登录未完成，请检查官方页面')
+    throw new CatbusError('AUTH_REQUIRED', '扫码登录失败')
+  }
 }
 
 export async function authStatus(ctx: Ctx): Promise<AuthStatus> {
@@ -119,7 +135,10 @@ export async function itemPublish(ctx: Ctx) {
   x.requireLogin()
   const o = ctx.options as Record<string, any>
   const desc = (o.text ?? o.title) as string | undefined
-  if (!desc) throw new CatbusError('USAGE', '闲鱼发布需要 --text（商品描述，同时用作标题）', { hint: 'catbus xianyu item publish --text <描述> --image <图片> --price <元>' })
+  if (!desc)
+    throw new CatbusError('USAGE', '闲鱼发布需要 --text（商品描述，同时用作标题）', {
+      hint: 'catbus xianyu item publish --text <描述> --image <图片> --price <元>',
+    })
   if (o.shipping === 'fixed' && o.postage == null) throw new CatbusError('USAGE', '--shipping fixed 需要 --postage（运费，元）')
   // 上游不填价格时（price=None）不看原价
   if (o.originalPrice != null && o.price == null) throw new CatbusError('USAGE', '--original-price 要和 --price 一起用')
@@ -161,7 +180,12 @@ export async function msgHistory(ctx: Ctx) {
   const x = xianyu(ctx)
   x.requireLogin()
   const cid = resolveConversation(ctx.args.conversation!)
-  return history(ctx, () => openIm(x), cid, (m) => norm.historyMessage(m, cid))
+  return history(
+    ctx,
+    () => openIm(x),
+    cid,
+    (m) => norm.historyMessage(m, cid),
+  )
 }
 
 /** 上传一张图，返回发图片消息要用的字段（上游 make_image 的参数）。 */
@@ -313,4 +337,28 @@ export async function mediaUpload(ctx: Ctx): Promise<Media> {
   const file = await readMedia(x.http, ctx.args.file!)
   if (!file.contentType.startsWith('image/')) throw new CatbusError('UNSUPPORTED', `闲鱼只支持上传图片：${ctx.args.file}`)
   return norm.uploaded((await api.uploadMedia(x, file)).object)
+}
+
+export { itemSearch, itemList, itemDownshelf, itemEdit, itemPolish, itemReshelf } from './seller.js'
+import { paged } from '../../../core/toolkit.js'
+import type { Conversation } from '../../../core/schemas.js'
+
+export async function msgList(ctx: Ctx) {
+  const x = xianyu(ctx)
+  x.requireLogin()
+  const im = await openIm(x, { heartbeat: true })
+  const recent = new Map<string, Conversation>()
+  const timer = setTimeout(() => im.close(), Number(ctx.options.seconds ?? 5) * 1000)
+  try {
+    for await (const frame of im.pushFrames()) {
+      for (const m of pushedMessages(x, frame)) {
+        if (m.conversation_id)
+          recent.set(m.conversation_id, { id: m.conversation_id, peer: m.from, unread: null, last_message: m.text, updated_at: m.created_at })
+      }
+    }
+    return paged([...recent.values()], null, false)
+  } finally {
+    clearTimeout(timer)
+    im.close()
+  }
 }

@@ -70,7 +70,7 @@ describe('注册表', () => {
       ],
       kuaishou: [],
       weibo: [],
-      xianyu: [],
+      xianyu: ['item downshelf', 'item edit', 'item polish', 'item reshelf'],
       taobao: [],
       jd: ['cart count', 'coupon list', 'order list'],
       x: ['article delete', 'article publish'],
@@ -99,6 +99,7 @@ describe('注册表', () => {
     expect([...confirm].sort()).toEqual([
       'bilibili draft delete', 'bilibili dynamic delete', 'bilibili item coin', 'bilibili item triple',
       'comment delete', 'folder delete', 'item delete', 'live send', 'msg delete', 'msg revoke', 'user update', 'x article delete',
+      'xianyu item downshelf', 'xianyu item edit', 'xianyu item polish', 'xianyu item reshelf',
     ])
     const send = VOCAB['live send']!.confirm as (o: object) => boolean
     expect([send({}), send({ gift: 'g1' })]).toEqual([false, true])

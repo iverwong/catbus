@@ -50,7 +50,9 @@
 |---|---|---|
 | `item get` | ✓ | 闲置商品详情。 |
 | `item publish` | ✓ | 发布闲置商品。`--text` 是商品描述（没有时用 `--title`），两者至少给一个；只支持图片。取值：`--visibility` public。不支持 `--video`、`--cover`、`--tag`、`--topic`、`--mention`、`--poi`、`--category`、`--schedule`。私有选项 `--shipping`、`--postage`、`--pickup`、`--original-price`。 |
-| `item search`、`item related`、`item list`、`item collect`、`item uncollect`、`item delete`、`item categories` | ○ | 规划中 |
+| `item search`、`item list` | ◐ | 搜索和本人主页商品。 |
+| `item edit`、`item downshelf`、`item reshelf`、`item polish` | ◐ | 实验性卖家操作，确认后提交。 |
+| `item related`、`item collect`、`item uncollect`、`item delete`、`item categories` | ○ | 规划中 |
 
 ### msg
 
@@ -59,7 +61,8 @@
 | `msg history` | ✓ | 会话的消息记录。 |
 | `msg send` | ✓ | 发私信；`--item` 表示联系商品的卖家或客服。`--to` 不带 `--item` 时按上游的默认商品建会话；`--to` 加 `--item` 就这件商品联系对方（卖家可以联系买家）。只支持文字和图片。 |
 | `msg listen` | ✓ | 监听新消息。持续输出 jsonl。 |
-| `msg list`、`msg read`、`msg revoke`、`msg delete` | ○ | 规划中 |
+| `msg list` | ◐ | 仅汇总监听期间的推送。 |
+| `msg read`、`msg revoke`、`msg delete` | ○ | 规划中 |
 
 ### media
 
@@ -139,6 +142,6 @@ catbus xianyu msg listen --duration 1h > inbox.jsonl
 
 - **只验证了少数命令**：`auth status`、`user get me`、`media upload` 已真机通过。`item get`、`msg history` 需要手动给商品和会话 id，在线测试拿不到；`msg send` 会打扰真人、`item publish` 会上架真实商品，都还没有真机验证。
 - **`user get` 只支持 `me`**，而且接口实测只返回用户 ID，昵称等字段可能为 null；查询他人规划中。
-- **没有商品搜索和推荐流**：`item search`、`feed list` 上游没有（○）。
+- 维护分支增加商品搜索、我的商品、近期会话和卖家操作，范围与限制见 [维护说明](../xianyu-fork.md)。推荐流仍不可用。
 - **`msg history` 的游标**：同一条长连上按 `nextCursor` 翻页，结果从旧到新排列。`--limit` 截在一页中间时，游标是 `<这一页的起始游标>+<已输出条数>`，续翻时重取这一页、跳过已输出的；这个游标格式是推断的，待真机确认。
 - 上游的自动回复示例不提供，见 [AGENTS.md 4.12](../../AGENTS.md#412-不提供的能力)。

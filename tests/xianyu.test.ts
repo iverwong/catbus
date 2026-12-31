@@ -582,12 +582,16 @@ describe('xianyu auth', () => {
 
   it('扫码登录：初始 cookie → mini_login → 生成二维码 → 轮询 → login_token → 刷新 mtop cookie', async () => {
     const c = loadCase('xianyu', 'qrcode_login')
+    const loginFormData = Object.fromEntries(new URL(c.requests[4]!.url).searchParams)
+    c.responses[3]!.body = 'window.viewData = ' + JSON.stringify({ loginFormData }) + ';'
+    c.responses.push({ status: 200, headers: {}, body: { ret: ['SUCCESS'], data: { userId: MY_ID } } })
     const ctx = makeCtx({ platform: 'xianyu', account: null, options: { method: 'qrcode' } })
     // 二维码字符画写在 stderr 上
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     const { requests, result, error } = await replay(c, () => authLogin(ctx)).finally(() => stderr.mockRestore())
     if (error) throw error
-    expectRequests(sortCookies(requests), sortCookies(c.requests))
+    expectRequests(sortCookies(requests.slice(0,-1)), sortCookies(c.requests))
+    expect(requests.at(-1)!.url).toContain('loginuser.get')
     expect(result).toMatchObject({ platform: 'xianyu', account: 'default', current: true, method: 'qrcode', user: { id: MY_ID, name: 'tester' } })
     const saved = (await readCredential('xianyu', 'web', 'default'))!
     expect(saved.scopes.main!.cookies.map((x) => [x.name, x.value, x.domain]).sort()).toEqual([...c.result.cookies].sort())
@@ -606,6 +610,76 @@ describe('xianyu auth', () => {
     expect((status.result as any).env.data).toMatchObject({ logged_in: true, user: { id: MY_ID, name: 'tester' }, method: 'cookie' })
     const me = await replay(c, () => cli('xianyu', 'user', 'get', 'me'))
     expect((me.result as any).env.data).toMatchObject({ id: MY_ID, name: 'tester', url: `https://www.goofish.com/personal?userId=${MY_ID}` })
+  })
+
+  it('CLI 查询、我的商品、确认保护和退出', async () => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu','refresh_token')
+    const run = async (data:unknown,...args:string[]) => {
+      const result = await replay({...c,responses:[{status:200,headers:{},body:{ret:['SUCCESS'],data}}]},()=>cli('xianyu',...args,'-a','default'))
+      if(result.error) throw result.error
+      return result
+    }
+    const row={id:ITEM_ID,title:'测试',price:'12'}
+    const search=await run({resultList:[{data:{item:{main:{exContent:row}}}}],hasNextPage:true},'item','search','测试','--sort','price_asc','--cursor','2')
+    expect((search.result as any).env.data[0].id).toBe(ITEM_ID)
+    expect(JSON.parse(new URLSearchParams(String(search.requests[0]!.body)).get('data')!)).toMatchObject({pageNumber:2,sortField:'price',sortValue:'asc'})
+    const mine=await run({cardList:[{cardData:row}]},'item','list')
+    expect((mine.result as any).env.data[0].id).toBe(ITEM_ID)
+    expect(JSON.parse(new URLSearchParams(String(mine.requests[0]!.body)).get('data')!).userId).toBe(MY_ID)
+    for(const action of ['polish','downshelf','reshelf','edit']){
+      const change=await run({},'item',action,ITEM_ID)
+      expect(change.requests).toHaveLength(0)
+      expect((change.result as any).code).not.toBe(0)
+    }
+    expect((await cli('xianyu','auth','logout','-a','default')).code).toBe(0)
+    expect(await readCredential('xianyu','web','default')).toBeFalsy()
+  })
+
+  it('近期会话只接收推送，连接按时关闭', async()=>{
+    await writeCredential(ctxOf().credential)
+    const c=loadCase('xianyu','ws_listen')
+    const script=(c.result.server as Script[]).map(s=>({after:c.result.sent.slice(0,s.after).filter((f:string)=>!f.includes('/r/MessageSend')).length,data:s.data}))
+    const {state,restore}=fakeConnect(script)
+    try{
+      const r=await replay(c,()=>cli('xianyu','msg','list','--seconds','1','-a','default'))
+      if(r.error)throw r.error
+      expect((r.result as any).env.data[0].id).toBeTruthy()
+      expect(state.closed).toBe(true)
+      expect(state.sent.join('')).not.toContain('/r/MessageSend')
+    }finally{restore()}
+  })
+
+  it.each(['edit','polish','reshelf','downshelf'])('模拟确认后执行 %s，核对卖家与路由',async action=>{
+    await writeCredential(ctxOf().credential)
+    const c=loadCase('xianyu','refresh_token')
+    const d={itemId:ITEM_ID,itemStatus:action==='reshelf'?2:0,itemTextDTO:{desc:'a'},itemPriceDTO:{priceInCent:'99'},imageInfoDOList:[{}]}
+    const call=async(sellerId:string)=>{
+      const rows=[{itemDO:d,sellerDO:{sellerId}},...(['edit','reshelf'].includes(action)?[d]:[]),{success:true}]
+      c.responses=rows.map(data=>({body:{data,ret:['SUCCESS']},headers:{},status:200}))
+      return replay(c,()=>cli('xianyu','item',action,ITEM_ID,...(action==='edit'?['--price','1.01']:[]),'-y','-a','default'))
+    }
+    const bad=await call(PEER_ID)
+    expect(bad.requests).toHaveLength(1)
+    expect(bad.result?.code).not.toBe(0)
+    const ok=await call(MY_ID)
+    expect(ok.result?.code).toBe(0)
+    expect(ok.requests.at(-1)?.url).toContain(action==='reshelf'||action==='edit'?'.edit/1.0/':'.'+action+'/2.0/')
+  })
+
+  it('CLI 二次验证不接受另一账号，错误中不输出会话参数',async()=>{
+    const c=loadCase('xianyu','qrcode_login')
+    const loginFormData=Object.fromEntries(new URL(c.requests[4]!.url).searchParams)
+    c.responses[3]!.body='window.viewData='+JSON.stringify({loginFormData})+';'
+    const row=(body:unknown)=>({status:200,headers:{},body})
+    c.responses[5]!.body=({content:{data:{qrCodeStatus:'CONFIRMED',iframeRedirect:true,iframeRedirectUrl:'/iv/mini/normal_validate.htm?htoken=testSession'}}})
+    c.responses.splice(6,0,row('new Qrcode({text:"placeholder"})'),row({content:{code:3,url:'/iv/ivCheckLogin.htm'}}))
+    c.responses.push(row({data:{userId:PEER_ID},ret:['SUCCESS']}))
+    const r=await replay(c,()=>cli('xianyu','auth','login'))
+    expect(r.requests.at(-1)?.url).toContain('loginuser.get')
+    expect(r.result?.code).not.toBe(0)
+    expect(JSON.stringify(r.result)).not.toContain('testSession')
+    expect(await readCredential('xianyu','web','default')).toBeFalsy()
   })
 
   it('cookie 失效：AUTH_REQUIRED', async () => {

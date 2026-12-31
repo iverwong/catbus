@@ -75,9 +75,9 @@
 | 命令 | xhs | douyin | tiktok | bilibili | kuaishou | weibo | xianyu | taobao | jd | x | 12306 | jimeng | maoyan | mteam |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | item get | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ○ | ✓ | ✓ | — | — | ✓ | ✓ |
-| item search | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ○ | ○ | ✓ | ✓ | — | — | ○ | ✓ |
+| item search | ✓ | ✓ | ✓ | ✓ | ◐ | ◐ | ◐ | ○ | ✓ | ✓ | — | — | ○ | ✓ |
 | item related | ○ | ○ | ✓ | ✓ | ✓ | — | ○ | ○ | ◐ | — | — | — | — | — |
-| item list | ✓ | ◐ | ✓ | ✓ | ✓ | ○ | ○ | — | — | — | — | — | — | — |
+| item list | ✓ | ◐ | ✓ | ✓ | ✓ | ○ | ◐ | — | — | — | — | — | — | — |
 | item media | ✓ | ✓ | ◐ | ✓ | ✓ | ○ | — | — | — | ✓ | — | — | — | — |
 | item download | ✓ | ✓ | ◐ | ✓ | ✓ | ○ | — | — | — | ✓ | — | — | — | ✓ |
 | item like / unlike | ○ | ✓ | ✓ | ✓ | ○ | ○ | — | — | — | ✓ | — | — | — | — |
@@ -94,6 +94,7 @@
 - x `item search`：--type video / image 走媒体搜索，按类型过滤，不能和 --sort latest 一起用
 - jd `item related`：用第一个相关搜索词的搜索结果
 - douyin `item list`：取发布页的作品预览（work_list）；定时未发布的作品 status 为 draft
+- xianyu `item list`：当前账号主页可见商品
 - tiktok `item media`：媒体地址取自视频详情（video.playAddr，图文取 imagePost），上游没有单独的解析接口
 - tiktok `item download`：媒体地址同 item media
 - mteam `item download`：种子文件含个人 passkey，权限 0600，临时下载链接不输出；--qbit 推送到本机 qBittorrent Web UI（CATBUS_MTEAM_QBIT_URL，默认 http://127.0.0.1:25254），--qbit-savepath 指定保存目录
@@ -102,7 +103,7 @@
 - bilibili `item delete`：需要人机验证（极验点选），catbus 还不能自动通过，会报 RISK_CONTROL
 - `item get --area`：jd
 - `item get --tickets`：maoyan
-- `item search --sort` 取值：xhs general / latest / popular / comments / collects；douyin general / popular / latest；bilibili general / views / latest / collects；jd general / sales / price_asc / price_desc / comments；x general / latest
+- `item search --sort` 取值：xhs general / latest / popular / comments / collects；douyin general / popular / latest；bilibili general / views / latest / collects；xianyu general / price_asc / price_desc / latest；jd general / sales / price_asc / price_desc / comments；x general / latest
 - `item search --type` 取值：xhs all / video / image；douyin all / video / image；bilibili video / article；x all / video / image
 - `item search --time` 取值：xhs all / day / week / half_year；douyin all / day / week / half_year
 - `item search --length`：douyin
@@ -207,13 +208,14 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | notice list | ✓ | ✓ | ✓ | ○ | ○ | ○ | — | — | — | ○ | — | — | — | — |
 | notice count | ✓ | ○ | ✓ | ○ | ✓ | ○ | — | — | — | ○ | — | — | — | — |
-| msg list | ✓ | ○ | ✓ | ○ | ○ | ○ | ○ | ○ | ✓ | ◐ | — | — | — | ◐ |
+| msg list | ✓ | ○ | ✓ | ○ | ○ | ○ | ◐ | ○ | ✓ | ◐ | — | — | — | ◐ |
 | msg history | ✓ | ○ | ✓ | ○ | ○ | ○ | ✓ | ✓ | ✓ | ◐ | — | — | — | ◐ |
 | msg send | ✓ | ✓ | ◐ | ○ | ○ | ○ | ✓ | ✓ | ✓ | ○ | — | — | — | — |
 | msg listen | ✓ | ✓ | ✓ | ○ | ○ | ○ | ✓ | ✓ | ✓ | ○ | — | — | — | — |
 | msg read / revoke / delete | ✓ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | ○ | — | — | — | — |
 
 - xhs `msg list`：含群聊，群聊会话 id 为 group:<群 id>
+- xianyu `msg list`：不含离线历史目录
 - x `msg list`：只取收件箱首页（最近 20 个会话），上游没有翻页
 - mteam `msg list`：只读，需要账密登录；--box 选收件箱 / 系统通知 / 发件箱
 - xhs `msg history`：单聊传对方 id，群聊传 group:<群 id>
@@ -223,6 +225,7 @@
 - xianyu `msg send`：--to 不带 --item 时按上游的默认商品建会话；--to 加 --item 就这件商品联系对方（卖家可以联系买家）
 - taobao `msg send`：--item 联系商品卖家，--conversation 回复已有会话；不支持 --to（没有按用户发起会话的接口）
 - `notice list --group`：douyin
+- `msg list --seconds`：xianyu
 - `msg list --box`：mteam
 - `msg send --file`：douyin
 - `msg send --share`：douyin
@@ -295,6 +298,7 @@
 |---|---|
 | tiktok | `folder add` ✓ |
 | bilibili | `item edit` ✓ · `item coin` ✓ · `item triple` ✓ · `item subtitles` ✓ · `comment pin` ✓ · `comment unpin` ✓ · `danmaku list` ✓ · `danmaku send` ✓ · `dynamic publish` ✓ · `dynamic delete` ✓ · `article publish` ✓ · `draft get` ✓ · `draft delete` ✓ |
+| xianyu | `item edit` ◐ · `item downshelf` ◐ · `item reshelf` ◐ · `item polish` ◐ |
 | jd | `order list` ✓ · `cart count` ✓ · `coupon list` ✓ |
 | x | `article publish` ✓ · `article delete` ✓ |
 | 12306 | `station search` ✓ · `ticket search` ✓ · `ticket price` ✓ · `route get` ✓ · `transfer search` ✓ |

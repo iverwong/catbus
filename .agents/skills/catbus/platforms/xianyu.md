@@ -8,14 +8,14 @@
 
 ## 能做
 
-- **读**：`item get`；`user get`（只 me，昵称可能为 null）；`msg history` / `listen`。
-- **写**：`item publish`（上架闲置）；`msg send`；`media upload`。
+- **读**：`item get`、`item search`、`item list`、`msg list`（仅连接期间的推送）；`user get`（只 me，昵称可能为 null）；`msg history` / `listen`。
+- **写**：`item publish`（上架闲置）、`item edit`（含改价）、`item downshelf`、`item reshelf`、`item polish`（实验功能，逐项确认）；`msg send`；`media upload`。
 
 闲鱼的定位是「私信与上架」：适合值守消息、按商品联系卖家、发布闲置。
 
 ## 做不到
 
-**商品搜索、推荐流**（`item search`、`feed list`）、查看别人的主页和在售商品、会话列表（`msg list`）、收藏。用户想在闲鱼上找东西时，告诉他目前不支持搜索。
+推荐流（`feed list`）、查看别人的主页和在售商品、完整历史会话目录、收藏。
 
 ## 参数
 

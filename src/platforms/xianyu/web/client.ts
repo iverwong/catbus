@@ -33,7 +33,7 @@ export class Xianyu {
   readonly jar: CookieJar
 
   constructor(readonly ctx: HandlerContext) {
-    this.http = httpClient(ctx, { browser: BROWSER, os: 'windows' })
+    this.http = httpClient(ctx, { browser: BROWSER, os: 'windows', sensitive: true })
     this.jar = this.http.jar!
   }
 
@@ -97,7 +97,7 @@ export class Xianyu {
       const body = await parseJson<MtopJson<T>>(await this.http.request(build(this.token())))
       const ret = (body.ret ?? []).join(';')
       if (attempt === 0 && TOKEN_RE.test(ret)) {
-        this.ctx.log.debug(`mtop 令牌失效，重签：${ret}`)
+        this.ctx.log.debug(`mtop 令牌失效，重签`)
         continue
       }
       check(this.ctx, body)
@@ -144,7 +144,7 @@ function check(ctx: HandlerContext, body: MtopJson): void {
   const detail = { ret, api: body?.api ?? null }
   if (SESSION_RE.test(all)) throw authError(ctx, `闲鱼登录态无效：${message}`)
   if (CAPTCHA_RE.test(all)) {
-    throw new CatbusError('RISK_CONTROL', `闲鱼风控拦截，需要滑块验证：${message}`, { detail: { kind: 'captcha', ...detail, url: body?.data?.url ?? null } })
+    throw new CatbusError('RISK_CONTROL', `闲鱼风控拦截，需要滑块验证：${message}`, { detail: { kind: 'captcha', ...detail } })
   }
   if (LIMIT_RE.test(all)) throw new CatbusError('RISK_CONTROL', `闲鱼限流：${message}`, { detail: { kind: 'rate_limit', ...detail } })
   throw new CatbusError('UPSTREAM', `闲鱼返回错误：${message}`, { detail })

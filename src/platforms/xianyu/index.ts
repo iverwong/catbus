@@ -5,6 +5,17 @@ import { definePlatform, handlers } from '../../core/registry.js'
 /** 懒加载 web 端的 handler：只有执行到这条命令时才加载实现。 */
 const { h, impl } = handlers(() => import('./web/commands.js'))
 
+function change(name: 'itemDownshelf' | 'itemEdit' | 'itemPolish' | 'itemReshelf', summary: string, options: Record<string, z.ZodType> = {}) {
+  return impl('partial', name, {
+    summary,
+    args: [{ name: 'item', summary: '商品 ID' }],
+    auth: 'required',
+    output: '{id}',
+    confirm: true,
+    options,
+  })
+}
+
 export default definePlatform({
   id: 'xianyu',
   name: '闲鱼',
@@ -24,9 +35,17 @@ export default definePlatform({
         'user unfollow': 'none',
 
         'item get': impl('full', 'itemGet'),
-        'item search': 'none',
+        'item search': impl('partial', 'itemSearch', { options: { sort: filter.sort('general', 'price_asc', 'price_desc', 'latest') } }),
         'item related': 'none',
-        'item list': 'none',
+        'item list': impl('partial', 'itemList', { note: '当前账号主页可见商品' }),
+        'item edit': change('itemEdit', '编辑在售商品或改价', {
+          title: z.string().trim().min(1).optional(),
+          text: z.string().trim().min(1).optional(),
+          price: z.number().positive().optional(),
+        }),
+        'item downshelf': change('itemDownshelf', '下架商品'),
+        'item reshelf': change('itemReshelf', '重新提交下架商品'),
+        'item polish': change('itemPolish', '擦亮商品'),
         'item collect': 'none',
         'item uncollect': 'none',
         'item publish': impl('full', 'itemPublish', {
@@ -34,7 +53,10 @@ export default definePlatform({
           options: {
             // 商品发布即上架，没有「仅自己可见」
             visibility: visibility('public'),
-            shipping: z.enum(['free', 'distance', 'fixed', 'none']).default('free').describe('运费：free 包邮、distance 按距离计费、fixed 一口价、none 无需邮寄'),
+            shipping: z
+              .enum(['free', 'distance', 'fixed', 'none'])
+              .default('free')
+              .describe('运费：free 包邮、distance 按距离计费、fixed 一口价、none 无需邮寄'),
             postage: z.number().nonnegative().optional().describe('一口价运费（元），配合 --shipping fixed'),
             pickup: z.boolean().optional().describe('支持自提'),
             originalPrice: z.number().positive().optional().describe('原价（元），配合 --price'),
@@ -47,7 +69,11 @@ export default definePlatform({
 
         'keyword suggest': 'none',
 
-        'msg list': 'none',
+        'msg list': impl('partial', 'msgList', {
+          summary: '近期会话（仅连接期间收到的推送）',
+          note: '不含离线历史目录',
+          options: { seconds: z.number().int().min(1).max(60).default(5) },
+        }),
         'msg history': impl('full', 'msgHistory'),
         'msg send': impl('full', 'msgSend', {
           note: '--to 不带 --item 时按上游的默认商品建会话；--to 加 --item 就这件商品联系对方（卖家可以联系买家）',
