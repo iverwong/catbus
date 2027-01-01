@@ -27,6 +27,8 @@ if (!mode) {
     assert.equal(success.data[0].conversation_id, id)
     for (const [scenario, stage] of [
       ['connect', 'WS_CONNECT'],
+      ['tls', 'WS_CONNECT'],
+      ['blocked', 'WS_CONNECT'],
       ['reject', 'HISTORY_REPLY'],
       ['drop', 'WS_READY'],
       ['token', 'TOKEN'],
@@ -35,6 +37,14 @@ if (!mode) {
       const error = run(scenario, id).error
       assert.equal(error.detail.stage, stage)
       assert(!JSON.stringify(error).includes(id))
+      if (scenario === 'tls') {
+        assert.equal(error.detail.reason, 'CERT_TRUST')
+        assert.equal(error.detail.proxy_configured, false)
+      }
+      if (scenario === 'blocked') {
+        assert.equal(error.detail.reason, 'HTTP_REJECTED')
+        assert.equal(error.detail.http_status, 403)
+      }
       if (scenario === 'reject') assert.equal(error.detail.protocol_code, 403)
       console.log(scenario, error.code, stage)
     }
@@ -61,7 +71,10 @@ if (!mode) {
     const body = mode === 'list' ? { ret: ['SUCCESS'], data: { sessions: [{ sessionId: cid }], hasMore: false } } : fixture.responses[0].body
     return fakeResponse(body, { status: 200, url: p.url })
   })
+  const { CatbusError } = await load('core/errors.js')
   mockConnect(async () => {
+    if (mode === 'tls') throw new CatbusError('NETWORK', 'invalid peer certificate: UnknownIssuer PRIVATE_FIXTURE', { detail: { kind: 'tls' } })
+    if (mode === 'blocked') throw new CatbusError('NETWORK', 'HTTP error: 403 Forbidden PRIVATE_FIXTURE', { detail: { kind: 'connect' } })
     if (mode === 'connect') throw Error('PRIVATE_FIXTURE')
     let reply, stop
     const request = new Promise((r) => (reply = r))

@@ -1,3 +1,4 @@
+import { handshakeHint } from './handshake.js'
 import { LoginDiagnostic } from './login-diagnostic.js'
 import { newest, summaries } from './conversations.js'
 import { completeHumanVerification } from './human-verification.js'
@@ -226,11 +227,11 @@ export async function msgHistory(ctx: Ctx) {
       },
     )
   } catch (err) {
-    throw historyFailure(stage, err, started, readySeen)
+    throw historyFailure(stage, err, started, readySeen, Boolean(ctx.config.proxy))
   }
 }
 
-function historyFailure(stage: ImStage | 'INPUT' | 'DECODE', err: unknown, started: number, readySeen: boolean) {
+function historyFailure(stage: ImStage | 'INPUT' | 'DECODE', err: unknown, started: number, readySeen: boolean, configured: boolean) {
   const known = err instanceof CatbusError ? err : null
   const raw = known?.detail as { kind?: unknown; code?: unknown } | undefined
   const transport = ['WS_CONNECT', 'WS_REGISTER', 'WS_SYNC', 'WS_READY', 'HISTORY_SEND', 'HISTORY_REPLY'].includes(stage)
@@ -242,6 +243,7 @@ function historyFailure(stage: ImStage | 'INPUT' | 'DECODE', err: unknown, start
       stage,
       ready_seen: readySeen,
       kind: kind ?? (code === 'NETWORK' ? 'transport' : 'failed'),
+      ...(stage === 'WS_CONNECT' && code === 'NETWORK' ? handshakeHint(err, kind, configured) : {}),
       elapsed_ms: Math.round(performance.now() - started),
       ...(status ? { protocol_code: status } : {}),
     },
