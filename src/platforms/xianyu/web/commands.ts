@@ -9,7 +9,7 @@ import * as n from '../../../core/normalize.js'
 import * as rand from '../../../core/rand.js'
 import type { HandlerContext } from '../../../core/registry.js'
 import type { AuthStatus, Media, Message } from '../../../core/schemas.js'
-import { history, type Im, listen, pushedPayloads } from '../../_shared/impaas.js'
+import { history, type Im, type ImStage, listen, pushedPayloads } from '../../_shared/impaas.js'
 import * as api from './api.js'
 import { unsignedMtop, Xianyu, xianyu } from './client.js'
 import { createChatFrame, createdCid, FIRST_CURSOR, openIm, type OutgoingMessage, sendMsgFrame } from './im.js'
@@ -203,13 +203,49 @@ export async function itemPublish(ctx: Ctx) {
 export async function msgHistory(ctx: Ctx) {
   const x = xianyu(ctx)
   x.requireLogin()
-  const cid = resolveConversation(ctx.args.conversation!)
-  return history(
-    ctx,
-    () => openIm(x),
-    cid,
-    (m) => norm.historyMessage(m, cid),
-  )
+  let readySeen = false
+  let stage: ImStage | 'INPUT' | 'DECODE' = 'INPUT'
+  const started = performance.now()
+  try {
+    const cid = resolveConversation(ctx.args.conversation!)
+    return await history(
+      ctx,
+      () =>
+        openIm(x, {
+          onStage(next) {
+            if (next === 'VULCAN') readySeen = true
+            else stage = next
+          },
+        }),
+      cid,
+      (m) => {
+        stage = 'DECODE'
+        const message = norm.historyMessage(m, cid)
+        if (message.conversation_id !== cid) throw new CatbusError('UPSTREAM', '历史响应会话不匹配')
+        return message
+      },
+    )
+  } catch (err) {
+    throw historyFailure(stage, err, started, readySeen)
+  }
+}
+
+function historyFailure(stage: ImStage | 'INPUT' | 'DECODE', err: unknown, started: number, readySeen: boolean) {
+  const known = err instanceof CatbusError ? err : null
+  const raw = known?.detail as { kind?: unknown; code?: unknown } | undefined
+  const transport = ['WS_CONNECT', 'WS_REGISTER', 'WS_SYNC', 'WS_READY', 'HISTORY_SEND', 'HISTORY_REPLY'].includes(stage)
+  const code = transport && (!known || known.code === 'ERROR') ? 'NETWORK' : (known?.code ?? 'ERROR')
+  const kind = ['timeout', 'dns', 'tls', 'proxy', 'connect', 'abort', 'rate_limit', 'captcha'].find((k) => k === raw?.kind)
+  const status = [400, 401, 403, 404, 429, 500, 502, 503, 504].find((n) => n === raw?.code)
+  return new CatbusError(code, stage === 'INPUT' ? '请检查数字会话 ID 或历史游标' : '闲鱼历史消息查询未完成', {
+    detail: {
+      stage,
+      ready_seen: readySeen,
+      kind: kind ?? (code === 'NETWORK' ? 'transport' : 'failed'),
+      elapsed_ms: Math.round(performance.now() - started),
+      ...(status ? { protocol_code: status } : {}),
+    },
+  })
 }
 
 /** 上传一张图，返回发图片消息要用的字段（上游 make_image 的参数）。 */

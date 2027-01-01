@@ -287,6 +287,44 @@ describe('xianyu 对拍：命令流程', () => {
     expect(error).toMatchObject({ code: 'USAGE' })
   })
 
+  it.each(['stalled', 'silent', 'send'] as const)('历史查询发送和等待共享超时 %s', async (mode) => {
+    const c = loadCase('xianyu', 'ws_history')
+    const ctx = ctxOf({ args: { conversation: CID } })
+    const closed = vi.fn()
+    let wake!: () => void
+    const stop = new Promise<void>((resolve) => {
+      wake = resolve
+    })
+    const restore = mockConnect(async () => ({
+      async send(data) {
+        if (!data.includes('listUserMessages')) return
+        if (mode === 'send') throw Error('PRIVATE')
+        if (mode === 'stalled') await stop
+      },
+      close() {
+        closed()
+        wake()
+      },
+      messages: {
+        async *[Symbol.asyncIterator]() {
+          yield c.result.server[0].data
+          await stop
+        },
+      },
+    }))
+    try {
+      const { error } = await replay(c, () => msgHistory({ ...ctx, config: { ...ctx.config, timeout: 0.03 } }))
+      expect(error).toMatchObject({
+        code: 'NETWORK',
+        detail: { stage: mode === 'silent' ? 'HISTORY_REPLY' : 'HISTORY_SEND', ready_seen: true, kind: mode === 'send' ? 'transport' : 'timeout' },
+      })
+      expect(closed).toHaveBeenCalledOnce()
+    } finally {
+      restore()
+      wake()
+    }
+  })
+
   it('msg history：get_token → 握手 → 注册 → 等 /s/vulcan → 取一页', async () => {
     const c = loadCase('xianyu', 'ws_history')
     const { state, restore } = fakeConnect(c.result.server)
@@ -775,6 +813,48 @@ describe('xianyu auth', () => {
     const other = await cli('xianyu', 'user', 'get', PEER_ID)
     expect(other.code).toBe(3)
     expect(other.env.error.code).toBe('AUTH_REQUIRED')
+  })
+
+  it.each(['input', 'token', 'connect', 'register', 'drop', 'collision', 'ok'] as const)('历史消息 CLI 分阶段脱敏 %s', async (mode) => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu', 'ws_history')
+    const marker = 'PRIVATE_FIXTURE'
+    const script = c.result.server
+    if (mode === 'token') c.responses[0]!.body = { ret: ['SUCCESS'], data: {} }
+    // 固定时钟的 golden 用例中注册与历史请求的 mid 相同，优先按注册拒绝处理。
+    if (mode === 'collision') {
+      const frame = JSON.parse(script[1].data)
+      script[1].data = JSON.stringify({ ...frame, code: 403, body: { reason: marker } })
+    }
+    if (mode === 'register')
+      script.splice(0, script.length, {
+        after: 2,
+        data: JSON.stringify({ code: 401, headers: { mid: JSON.parse(c.result.sent[0]).headers.mid }, body: { reason: marker } }),
+      })
+    const restore =
+      mode === 'connect'
+        ? mockConnect(async () => {
+            throw Error(marker)
+          })
+        : mode === 'drop'
+          ? fakeReconnects([{ script: [], drop: true }]).restore
+          : fakeConnect(script).restore
+    try {
+      const r = await replay(c, () => cli('xianyu', 'msg', 'history', mode === 'input' ? marker : CID + '@goofish', '--limit', '1', '-a', 'default'))
+      expect(r.requests).toHaveLength(mode === 'input' ? 0 : 1)
+      if (mode === 'ok') {
+        expect(r.result?.env.data).toMatchObject([{ conversation_id: CID, id: 'm3' }])
+        return
+      }
+      expect(JSON.stringify(r.result)).not.toContain(marker)
+      expect(JSON.stringify(r.result)).not.toContain(CID)
+      const stages = { input: 'INPUT', token: 'TOKEN', connect: 'WS_CONNECT', register: 'REGISTER_REJECTED', drop: 'WS_READY', collision: 'REGISTER_REJECTED' }
+      expect(r.result?.env.error.detail.stage).toBe(stages[mode])
+      if (mode === 'register') expect(r.result?.env.error.code).toBe('AUTH_EXPIRED')
+      if (mode === 'collision') expect(r.result?.env.error.detail.protocol_code).toBe(403)
+    } finally {
+      restore()
+    }
   })
 
   it('msg history --limit 经 core 分页：handler 只调一次，只取一次 token、只建一条连接', async () => {

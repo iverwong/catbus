@@ -16,6 +16,8 @@ import { authError, paged } from '../../core/toolkit.js'
  * 请求帧带 `headers.mid`，响应回同一个 mid；服务端推送的每一帧都要回 ack。
  */
 
+export type ImStage = 'TOKEN' | 'WS_CONNECT' | 'WS_REGISTER' | 'WS_SYNC' | 'WS_READY' | 'HISTORY_SEND' | 'HISTORY_REPLY' | 'REGISTER_REJECTED'
+type OpenOptions = { heartbeat?: boolean; onStage?: (stage: ImStage | 'VULCAN') => void }
 export type Frame = Record<string, any>
 
 /** 平台会话里长连要用的部分（闲鱼的 Xianyu、淘宝的 Taobao）。 */
@@ -121,7 +123,7 @@ export function impaas<C extends ImpaasClient>(p: ImpaasProfile<C>) {
     listFrame: (cid: string, cursor: string) => listFrame(p, cid, cursor),
     createdCid: (res: Frame) => createdCid(p, res),
     /** 连接并注册，见 {@link Im.open}。 */
-    open: (client: C, options?: { heartbeat?: boolean }) => Im.open(p, client, options),
+    open: (client: C, options?: OpenOptions) => Im.open(p, client, options),
   }
 }
 
@@ -186,6 +188,7 @@ export class Im {
   private constructor(
     private readonly p: ImpaasProfile,
     readonly ctx: HandlerContext,
+    private readonly onStage?: OpenOptions['onStage'],
   ) {
     this.readyPromise.catch(() => {})
   }
@@ -194,14 +197,18 @@ export class Im {
    * 连接并注册（上游 init：先 get_token，再发 /reg 与 ackDiff）。listen 时再发一次心跳，之后每 15 秒一次。
    * 上游先连接再取 token；这里先取 token，登录态无效时不必建连接。
    */
-  static async open<C extends ImpaasClient>(p: ImpaasProfile<C>, client: C, options: { heartbeat?: boolean } = {}): Promise<Im> {
+  static async open<C extends ImpaasClient>(p: ImpaasProfile<C>, client: C, options: OpenOptions = {}): Promise<Im> {
+    options.onStage?.('TOKEN')
     const token = await p.token(client)
-    const im = new Im(p, client.ctx)
+    const im = new Im(p, client.ctx, options.onStage)
+    options.onStage?.('WS_CONNECT')
     im.socket = await connector(p.url, p.headers(client.cookieString()), client.ctx)
     try {
       const reg = regFrame(p, token, client.deviceId)
       im.regMid = reg.headers.mid
+      options.onStage?.('WS_REGISTER')
       await im.send(reg)
+      options.onStage?.('WS_SYNC')
       await im.send(ackDiffFrame(p))
       if (options.heartbeat) {
         await im.send(heartbeatFrame(p))
@@ -212,6 +219,7 @@ export class Im {
       im.close()
       throw err
     }
+    options.onStage?.('WS_READY')
     void im.read()
     return im
   }
@@ -244,17 +252,22 @@ export class Im {
       }, this.ctx.config.timeout * 1000)
     })
     try {
-      await this.send(frame)
-      const res = await Promise.race([response, timeout])
+      // Observe both promises immediately. A stalled send must not outlive the request deadline.
+      const sending = this.send(frame).then(() => {
+        if (this.pending.has(mid)) this.onStage?.('HISTORY_REPLY')
+      })
+      const [res] = await Promise.race([Promise.all([response, sending]), timeout])
       if (res.code !== 200) throw this.responseError(frame.lwp, res)
       return res
     } finally {
+      this.pending.delete(mid)
       clearTimeout(timer)
     }
   }
 
   /** 取一页消息记录（上游 list_all_conversations 循环里的一次请求）。游标没往前走时按没有更多处理，免得原地打转。 */
   async historyPage(cid: string, cursor: string): Promise<HistoryPage> {
+    if (!this.failure) this.onStage?.('HISTORY_SEND')
     const body = (await this.request(listFrame(this.p, cid, cursor))).body ?? {}
     const nextCursor = body.nextCursor == null ? null : String(body.nextCursor)
     const hasMore = Number(body.hasMore) === 1 && nextCursor != null && nextCursor !== cursor
@@ -312,11 +325,15 @@ export class Im {
   }
 
   private dispatch(msg: Frame): void {
-    if (msg.lwp === '/s/vulcan') this.readyResolve()
+    if (msg.lwp === '/s/vulcan') {
+      this.onStage?.('VULCAN')
+      this.readyResolve()
+    }
     const mid = msg.headers?.mid
     if (mid != null && 'code' in msg) {
       if (mid === this.regMid && msg.code !== 200) {
         // 注册失败（token 无效等）：等待中的请求和推送都以它结束
+        this.onStage?.('REGISTER_REJECTED')
         const err = this.responseError('/reg', msg)
         this.failure ??= err
         for (const waiter of this.pending.values()) waiter.reject(err)
@@ -328,6 +345,7 @@ export class Im {
       const waiter = this.pending.get(String(mid))
       if (waiter) {
         this.pending.delete(String(mid))
+        this.onStage?.('HISTORY_REPLY')
         waiter.resolve(msg)
         return
       }
@@ -379,7 +397,12 @@ const RESUME_RE = /^(\d+)\+(\d+)$/
  * 翻到 `--limit` 条或（`--all`）没有更多为止，不带时只取一页，不让 core 每页重新取 token、建连接、注册、等 /s/vulcan。
  * 接口从新到旧给；取最新的那些条，再像上游一样反转成从旧到新。`page.cursor` 接着往更早翻。
  */
-export async function history<T>(ctx: HandlerContext, open: () => Promise<Im>, cid: string, toMessage: (model: any) => T): Promise<{ data: T[]; page: Page }> {
+export async function history<T>(
+  ctx: HandlerContext,
+  open: () => Promise<Im>,
+  cid: string,
+  toMessage: (model: any) => T,
+): Promise<{ data: T[]; page: Page }> {
   const resume = RESUME_RE.exec(ctx.cursor ?? '')
   const cursor = resume ? resume[1]! : (ctx.cursor ?? FIRST_CURSOR)
   if (!/^\d+$/.test(cursor)) throw new CatbusError('USAGE', `--cursor 不对：${ctx.cursor}`, { hint: '用上次输出的 page.cursor' })
