@@ -35,6 +35,7 @@ async function completeLogin(ctx: Ctx, x: Xianyu) {
 /** 扫码登录（上游 qrcode_login）。 */
 async function qrcodeLogin(ctx: Ctx, diag: LoginDiagnostic) {
   const x = new Xianyu({ ...ctx, account: GUEST, credential: freshCredential(ctx, 'qrcode') })
+  diag.observe(x.http)
   await x.buildInitialCookies()
   const cna = x.jar.get('cna', COOKIE_DOMAIN) ?? x.jar.get('cna', '.mmstat.com') ?? ''
   diag.stage = 'FORM'
@@ -54,6 +55,8 @@ async function qrcodeLogin(ctx: Ctx, diag: LoginDiagnostic) {
       })
       const status = String(d.qrCodeStatus ?? '')
       if (status !== last && ['SCANNED', 'SCANED'].includes(status)) ctx.log.info('已扫码，请在手机上确认')
+      if (status !== last && (status === 'SCANNED' || status === 'SCANED')) diag.progress('SCANNED')
+      if (status === 'CONFIRMED') diag.progress('CONFIRMED')
       last = status
       if (status === 'CONFIRMED') return d
       if (!['NEW', 'WAITING', 'SCANED', 'SCANNED', 'EXPIRED'].includes(status)) throw diag.fail('STATUS_UNRECOGNIZED', 'AUTH_REQUIRED')
@@ -103,11 +106,15 @@ export async function authLogin(ctx: Ctx) {
     }
     return completeLogin(ctx, x)
   }
-  const diag = new LoginDiagnostic()
+  const diag = new LoginDiagnostic(process.env.CATBUS_XIANYU_TRACE_FILE)
   try {
-    return await qrcodeLogin(ctx, diag)
+    const result = await qrcodeLogin(ctx, diag)
+    diag.finish()
+    return result
   } catch (err) {
-    throw diag.sanitize(err)
+    const failure = diag.sanitize(err)
+    diag.finish(failure)
+    throw failure
   }
 }
 

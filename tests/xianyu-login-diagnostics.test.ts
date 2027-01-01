@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { LoginDiagnostic } from '../src/platforms/xianyu/web/login-diagnostic.js'
+import type { HttpClient } from '../src/core/http.js'
 import { describe, it, expect, vi } from 'vitest'
 import { readCredential } from '../src/core/auth-store.js'
 import { loadCase, replay } from './golden.js'
@@ -23,7 +27,49 @@ function fixture() {
 }
 
 describe('扫码登录诊断（CLI 离线回放）', () => {
-  useTempHome()
+  const home = useTempHome()
+  it.each(['success', 'network', 'save', 'http', 'interrupted'] as const)('独立脱敏日志 %s', async (mode) => {
+    const file = join(home.dir, 'trace.jsonl')
+    vi.stubEnv('CATBUS_XIANYU_TRACE_FILE', file)
+    try {
+      const c = fixture()
+      c.responses[7] = complete('/newlogin/safe/ivCheckLogin.htm?havana_iv_token=' + marker)
+      if (mode === 'network') c.responses.length = 9
+      if (mode === 'save') mkdirSync(join(home.dir, 'auth/xianyu/web/default.json'), { recursive: true })
+      if (mode === 'http') c.responses[8] = response(marker, 403)
+      if (mode === 'interrupted') {
+        const d = new LoginDiagnostic(file)
+        d.stage = 'SESSION_REFRESH'
+        const http = { request: () => new Promise(() => {}) } as unknown as HttpClient
+        d.observe(http)
+        void http.request({ url: 'https://h5api.m.goofish.com/h5/' + marker + '?id=' + marker })
+        const last = JSON.parse(readFileSync(file, 'utf8').trim().split('\n').at(-1)!)
+        expect(last).toMatchObject({ stage: 'SESSION_REFRESH', event: 'REQUEST_START', path_class: 'MTOP' })
+        d.finish(d.fail('REQUEST_FAILED'))
+        return
+      }
+      const { result } = await replay(c, () => cli('xianyu', 'auth', 'login'))
+      const text = readFileSync(file, 'utf8')
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      expect(text).not.toMatch(/PRIVATE_FIXTURE|2200000001|htoken|havana_iv_token|placeholder|tester|cookie|https:|[?&=]/i)
+      const events = text
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      expect(events.map((e) => e.seq)).toEqual(events.map((_, i) => i + 1))
+      expect(events.every((e) => Number.isFinite(Date.parse(e.at)) && e.elapsed_ms >= 0)).toBe(true)
+      expect(events.filter((e) => e.event === 'STAGE_END').every((e) => e.duration_ms >= 0)).toBe(true)
+      expect(events.some((e) => e.event === 'VERIFY_PASSED')).toBe(true)
+      expect(events.at(-1)).toMatchObject({ event: 'END', result: mode === 'success' ? 'OK' : 'FAILED' })
+      if (mode === 'success') expect(result?.code).toBe(0)
+      if (mode === 'save') expect(events.at(-1)).toMatchObject({ stage: 'SAVE', reason: 'SAVE_FAILED' })
+      if (mode === 'network') expect(events.at(-3)).toMatchObject({ event: 'REQUEST_END', stage: 'SESSION_REFRESH', http: null })
+      if (mode === 'http') expect(events.at(-3)).toMatchObject({ http: 403, result: 'HTTP_ERROR' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it.each([
     [7, response({ content: { code: -1, url: safe } }), 'VERIFY_POLL'],
     [8, response(marker, 403), 'CALLBACK_REQUEST'],

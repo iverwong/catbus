@@ -1,3 +1,5 @@
+import { closeSync, openSync, writeSync } from 'node:fs'
+import type { HttpClient } from '../../../core/http.js'
 import { CatbusError, type ErrorCode } from '../../../core/errors.js'
 
 type Stage =
@@ -67,6 +69,39 @@ class LoginFailure extends CatbusError {}
 
 const message = '闲鱼扫码登录未完成，请检查官方页面'
 
+// Never emit input substrings. Only these constants can reach the dedicated file.
+function classify(raw: string) {
+  const other = { host: 'OTHER', path_class: 'OTHER' }
+  try {
+    const u = new URL(raw)
+    const host = ['passport.goofish.com', 'h5api.m.goofish.com', 'log.mmstat.com'].find((h) => u.origin === 'https://' + h)
+    if (!host) return other
+    const p = u.pathname
+    const path_class =
+      new Map([
+        ['/eg.js', 'BOOTSTRAP'],
+        ['/mini_login.htm', 'LOGIN_FORM'],
+        ['/newlogin/qrcode/generate.do', 'QR_CREATE'],
+        ['/newlogin/qrcode/query.do', 'QR_QUERY'],
+        ['/login_token/login.do', 'LOGIN_EXCHANGE'],
+        ['/iv/photoVerify/check.do', 'VERIFY_QUERY'],
+        ['/newlogin/safe/ivCheckLogin.htm', 'SAFE_CALLBACK'],
+        ['/h5/mtop.idle.web.user.page.nav/1.0/', 'SESSION_REFRESH'],
+        ['/h5/mtop.taobao.idlemessage.pc.loginuser.get/1.0/', 'IDENTITY'],
+      ]).get(p) ??
+      (/^\/(?:iv\/|newlogin\/)?ivCheckLogin(?:\.htm|\.do)?$/.test(p)
+        ? 'CALLBACK'
+        : p.startsWith('/iv/')
+          ? 'VERIFY_PAGE'
+          : p.startsWith('/h5/')
+            ? 'MTOP'
+            : 'OTHER')
+    return { host, path_class }
+  } catch {
+    return other
+  }
+}
+
 export class LoginDiagnostic {
   blockedCallback(pathname: string) {
     return new LoginFailure('RISK_CONTROL', message, {
@@ -74,7 +109,116 @@ export class LoginDiagnostic {
     })
   }
 
-  stage: Stage = 'INIT'
+  private current: Stage = 'INIT'
+  private fd?: number
+  private readonly started = performance.now()
+  private since = this.started
+  private sequence = 0
+  private requestFailure?: string
+
+  constructor(file?: string) {
+    if (!file) return
+    try {
+      this.fd = openSync(file, 'wx', 0o600)
+      this.emit('START')
+      this.emit('STAGE_START')
+    } catch {
+      this.disable()
+    }
+  }
+  private disable() {
+    if (this.fd !== undefined) {
+      try {
+        closeSync(this.fd)
+      } catch {}
+      this.fd = undefined
+    }
+    try {
+      process.stderr.write('XIANYU_TRACE_UNAVAILABLE\n')
+    } catch {}
+  }
+  private emit(event: string, fields: Record<string, string | number | null> = {}) {
+    if (this.fd === undefined) return
+    try {
+      const line =
+        JSON.stringify({
+          seq: ++this.sequence,
+          at: new Date().toISOString(),
+          elapsed_ms: this.ms(this.started),
+          stage: this.current,
+          event,
+          ...fields,
+        }) + '\n'
+      if (writeSync(this.fd, line) !== line.length) this.disable()
+    } catch {
+      this.disable()
+    }
+  }
+  private ms(start: number) {
+    return Math.max(0, Math.round(performance.now() - start))
+  }
+  get stage() {
+    return this.current
+  }
+  set stage(next: Stage) {
+    this.emit('STAGE_END', { duration_ms: this.ms(this.since), result: 'OK' })
+    this.current = next
+    this.since = performance.now()
+    this.emit('STAGE_START')
+  }
+  progress(event: 'SCANNED' | 'CONFIRMED' | 'VERIFY_WAITING' | 'VERIFY_ACTIVE' | 'VERIFY_REVIEW' | 'VERIFY_PASSED') {
+    this.emit(event)
+  }
+
+  observe(http: HttpClient) {
+    if (this.fd === undefined) return
+    const send = http.request.bind(http)
+    http.request = async (req) => {
+      const start = performance.now()
+      const target = classify(req.url)
+      this.requestFailure = undefined
+      this.emit('REQUEST_START', target)
+      try {
+        const response = await send(req)
+        const status = response.status
+        const valid = Number.isInteger(status) && status >= 100 && status <= 599
+        this.emit('REQUEST_END', {
+          ...target,
+          duration_ms: this.ms(start),
+          http: valid ? status : null,
+          result: !valid ? 'UNKNOWN' : status >= 400 ? 'HTTP_ERROR' : status >= 300 ? 'REDIRECT' : 'RESPONSE',
+        })
+        return response
+      } catch (err) {
+        const network = err instanceof CatbusError && err.code === 'NETWORK'
+        const kind = network ? (err.detail as { kind?: unknown } | null)?.kind : null
+        const known = ['timeout', 'proxy', 'tls', 'abort', 'dns', 'connect'].find((value) => value === kind)
+        this.requestFailure = network ? (known ? 'NETWORK_' + known.toUpperCase() : 'NETWORK') : 'REQUEST_FAILED'
+        this.emit('REQUEST_END', {
+          ...target,
+          duration_ms: this.ms(start),
+          http: null,
+          result: this.requestFailure,
+        })
+        throw err
+      }
+    }
+  }
+  finish(failure?: LoginFailure) {
+    if (this.fd === undefined) return
+    const result = failure ? 'FAILED' : 'OK'
+    let reason: string | null = failure ? (failure.detail as { reason: Reason }).reason : null
+    if (failure && this.current === 'SAVE') reason = 'SAVE_FAILED'
+    else if (failure && this.requestFailure) reason = this.requestFailure
+    this.emit('STAGE_END', { duration_ms: this.ms(this.since), result, reason })
+    this.emit('END', { result, reason })
+    if (this.fd !== undefined) {
+      try {
+        closeSync(this.fd)
+      } catch {}
+      this.fd = undefined
+    }
+  }
 
   fail(reason: Reason, code: ErrorCode = 'RISK_CONTROL') {
     return new LoginFailure(code, message, {

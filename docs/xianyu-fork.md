@@ -1,6 +1,6 @@
-# Catbus 闲鱼维护版 0.3.0-iver.8 候选版
+# Catbus 闲鱼维护版 0.3.0-iver.9 候选版
 
-本轮仅验收 [离线订单工具](xianyu-orders.md)。[旧版能力矩阵](xianyu-iver7.md) 仅供历史参考。未修改登录或网络机制。
+本轮仅验收 [扫码登录脱敏日志](xianyu-login-iver9.md)。保留 [离线订单工具](xianyu-orders.md)。不进行在线重试。
 基于 cv-cat/catbus 的 v0.3.0（87dfce4），维护分支 iver/0.3.0。沿用 MIT 许可、原命令入口、凭证格式、账号隔离及签名客户端。没有新增运行时依赖。参考 DoLovya/pyxianyu 6d66603（MIT）和 EarthChen/xianyu-sdk-ts abbc1ce（package.json 声明 MIT，未见独立许可证），只核对接口，没有引入其源码或运行时。
 
 ## 安装与回滚
@@ -9,7 +9,7 @@
 
 ```sh
 sha256sum -c SHA256SUMS
-npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.8.tgz
+npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.9.tgz
 B=./candidate/node_modules/.bin/catbus
 "$B" --version
 ./candidate/node_modules/.bin/catbus-orders --help

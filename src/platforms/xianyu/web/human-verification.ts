@@ -126,6 +126,7 @@ export async function completeHumanVerification(ctx: HandlerContext, x: Xianyu, 
       if (typeof status !== 'number' && typeof status !== 'string') throw diag.fail('STATUS_UNRECOGNIZED')
       const code = String(status)
       if (code === '3') {
+        diag.progress('VERIFY_PASSED')
         diag.stage = 'CALLBACK_VALIDATE'
         if (typeof result.content.url !== 'string' || !result.content.url.trim()) throw diag.fail('CALLBACK_MISSING')
         const callback = checkedURL(diag, result.content.url, check.href)
@@ -145,6 +146,7 @@ export async function completeHumanVerification(ctx: HandlerContext, x: Xianyu, 
         return callback.href
       }
       if (!['0', '1', '2'].includes(code)) throw diag.fail('STATUS_UNRECOGNIZED')
+      diag.progress(code === '0' ? 'VERIFY_WAITING' : code === '1' ? 'VERIFY_ACTIVE' : 'VERIFY_REVIEW')
       return undefined
     },
     { interval: 3000, timeout: 180000, what: '官方安全验证' },
