@@ -356,7 +356,7 @@ export async function mediaUpload(ctx: Ctx): Promise<Media> {
   return norm.uploaded((await api.uploadMedia(x, file)).object)
 }
 
-export { itemSearch, itemList, itemDownshelf, itemEdit, itemPolish, itemReshelf } from './seller.js'
+export { itemSearch, itemList, userItems, itemDownshelf, itemEdit, itemPolish, itemReshelf } from './seller.js'
 import { paged } from '../../../core/toolkit.js'
 import type { Conversation } from '../../../core/schemas.js'
 

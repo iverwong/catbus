@@ -612,6 +612,31 @@ describe('xianyu auth', () => {
     expect((me.result as any).env.data).toMatchObject({ id: MY_ID, name: 'tester', url: `https://www.goofish.com/personal?userId=${MY_ID}` })
   })
 
+  it('卖家主页、明确在售筛选与游标', async () => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu', 'refresh_token')
+    const run = async (rows: unknown[], ...args: string[]) => {
+      const body = { ret: ['SUCCESS'], data: { cardList: rows, nextPage: true } }
+      return replay({ ...c, responses: [{ status: 200, headers: {}, body }] }, () => cli('xianyu', 'user', 'items', ...args, '-a', 'default'))
+    }
+    const rows = [0, '0', 1, 2, null].map((itemStatus, i) => ({ cardData: { id: String(i + 1), itemStatus } }))
+    const r = await run([...rows, { cardData: { id: '9', sellerId: MY_ID, itemStatus: 0 } }], 'https://www.goofish.com/personal?userId=789', '--on-sale', '--cursor', '2')
+    expect(r.result?.code).toBe(0)
+    expect(r.result?.env.data).toMatchObject([{ id: '1', author: { id: '789' }, status: null }, { id: '2' }])
+    expect(r.requests).toHaveLength(1)
+    expect(JSON.parse(new URLSearchParams(String(r.requests[0]!.body)).get('data')!)).toEqual({ userId: '789', pageSize: 20, pageNumber: 2, needGroupInfo: false })
+    const empty = await run(rows.slice(2), '789', '--on-sale')
+    expect(empty.result?.env.data).toEqual([])
+    expect(empty.result?.env.page).toEqual({ cursor: '2', has_more: true })
+    expect((await run(rows, 'me')).result?.env.data).toHaveLength(5)
+    expect((await run([{}], '789')).result?.env.error.code).toBe('UPSTREAM')
+    for (const bad of ['https://example.org/?userId=789', 'https://www.goofish.com/personal?userId=1&userId=2', 'foo']) {
+      const invalid = await run([], bad)
+      expect(invalid.result?.env.error.code).toBe('USAGE')
+      expect(invalid.requests).toHaveLength(0)
+    }
+  })
+
   it('CLI 查询、我的商品、确认保护和退出', async () => {
     await writeCredential(ctxOf().credential)
     const c = loadCase('xianyu','refresh_token')

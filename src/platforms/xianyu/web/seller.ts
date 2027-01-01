@@ -19,12 +19,16 @@ function page(ctx: Ctx) {
   return p
 }
 
-export function cards(rows: unknown, myId = '') {
+export function cards(rows: unknown, myId = '', owner = myId, onSale = false) {
   if (!Array.isArray(rows)) throw new CatbusError('UPSTREAM', '未识别的商品列表')
+  let recognized = false
   const items = rows.flatMap((row) => {
     const card = row?.data?.item?.main?.exContent ?? row?.cardData ?? row?.itemDO ?? row
+    if (owner && owner !== myId && [card?.sellerId, card?.userId].some((v) => v != null && String(v) !== owner)) return []
     const id = card?.itemId ?? card?.id
     if (!id) return []
+    recognized = true
+    if (onSale && ![0, '0'].includes(card.itemStatus)) return []
     const price = Array.isArray(card.price)
       ? card.price
           .map((p: any) => p.text)
@@ -37,7 +41,7 @@ export function cards(rows: unknown, myId = '') {
           itemDO: {
             ...card,
             itemId: id,
-            sellerId: card.sellerId ?? card.userId ?? myId,
+            sellerId: card.sellerId ?? card.userId ?? owner,
             soldPrice: card.soldPrice ?? card.priceInfo?.price ?? card.detailParams?.soldPrice ?? price,
             imageInfos: card.imageInfos ?? ((card.picUrl ?? card.picInfo?.picUrl) ? [{ url: card.picUrl ?? card.picInfo.picUrl }] : []),
           },
@@ -47,7 +51,7 @@ export function cards(rows: unknown, myId = '') {
       ),
     ]
   })
-  if (rows.length && !items.length) throw new CatbusError('UPSTREAM', '商品卡片结构已变化')
+  if (rows.length && !recognized) throw new CatbusError('UPSTREAM', '商品卡片结构已变化')
   return items
 }
 
@@ -71,13 +75,44 @@ export async function itemSearch(ctx: Ctx) {
   return paged(results, p + 1, results.length > 0 && [true, 'true', 1].includes(data.hasNextPage ?? data.nextPage ?? data.resultList.length >= 20))
 }
 
-export async function itemList(ctx: Ctx) {
+function profileId(input: string, self: string) {
+  if (input === 'me') return self
+  const id = /^(\d+)(?:@goofish)?$/.exec(input)?.[1]
+  if (id) return id
+  if (URL.canParse(input)) {
+    const url = new URL(input)
+    const ids = url.searchParams.getAll('userId')
+    if (
+      url.origin === 'https://www.goofish.com' &&
+      url.pathname === '/personal' &&
+      !url.username &&
+      !url.password &&
+      ids.length === 1 &&
+      /^\d+$/.test(ids[0]!)
+    )
+      return ids[0]!
+  }
+  throw new CatbusError('USAGE', '请提供卖家数字 ID、闲鱼主页链接或 me')
+}
+
+export function itemList(ctx: Ctx) {
+  return profileItems(ctx, 'me')
+}
+
+export function userItems(ctx: Ctx) {
+  return profileItems(ctx, ctx.args.user ?? '')
+}
+
+async function profileItems(ctx: Ctx, input: string) {
   const x = xianyu(ctx)
   x.requireLogin()
+  const userId = profileId(input.trim(), x.myId)
   const p = page(ctx)
-  const { data } = await market(x, 'mtop.idle.web.xyh.item.list', { userId: x.myId, pageNumber: p, pageSize: 20, needGroupInfo: p === 1 })
-  const results = cards(data?.cardList, x.myId)
-  return paged(results, p + 1, results.length > 0 && [true, 'true', 1].includes(data.nextPage))
+  const { data } = await market(x, 'mtop.idle.web.xyh.item.list', { userId, pageNumber: p, pageSize: 20, needGroupInfo: p === 1 })
+  const rows = data?.cardList
+  const results = cards(rows, x.myId, userId, ctx.options.onSale === true)
+  // A page without matches can still have a next page.
+  return paged(results, p + 1, rows.length > 0 && [true, 'true', 1].includes(data.nextPage))
 }
 
 const fields =

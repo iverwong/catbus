@@ -29,7 +29,11 @@ export default definePlatform({
         'auth status': impl('full', 'authStatus'),
 
         'user get': impl('partial', 'userGet', { note: '只支持 me；查询他人规划中' }),
-        'user items': 'none',
+        'user items': impl('partial', 'userItems', {
+          auth: 'required',
+          note: '卖家数字 ID、闲鱼主页链接或 me，--on-sale 仅返回明确在售商品',
+          options: { onSale: z.boolean().optional().describe('只保留本页明确在售的商品') },
+        }),
         'user collects': 'none',
         'user follow': 'none',
         'user unfollow': 'none',

@@ -43,7 +43,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | user get | ✓ | ✓ | ◐ | ✓ | ✓ | ✓ | ◐ | ◐ | ◐ | ✓ | — | — | — | ◐ |
 | user search | ✓ | ✓ | ○ | ✓ | ✓ | ○ | — | — | — | ✓ | — | — | — | — |
-| user items | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ○ | ○ | — | ✓ | — | — | — | — |
+| user items | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ○ | — | ✓ | — | — | — | — |
 | user likes | ✓ | ✓ | ○ | — | ✓ | ○ | — | — | — | ○ | — | — | — | — |
 | user collects | ✓ | ○ | ✓ | ○ | ✓ | ○ | ○ | ○ | ✓ | ○ | — | — | — | ◐ |
 | user reposts | — | — | ✓ | — | — | ○ | — | — | — | ○ | — | — | — | — |
@@ -57,6 +57,7 @@
 - taobao `user get`：参数只接受商品链接（淘宝 / 天猫商品页或 m.tb.cn 分享短链），返回这件商品的卖家；me 规划中
 - jd `user get`：只支持 me
 - mteam `user get`：只支持 me；PT 上传量、下载量等账号字段可用 --raw 查看
+- xianyu `user items`：卖家数字 ID、闲鱼主页链接或 me，--on-sale 仅返回明确在售商品
 - kuaishou `user likes`：只支持 me
 - mteam `user collects`：只支持 me；按分区列出（--mode）
 - kuaishou `user followers`：只支持 me
@@ -67,6 +68,7 @@
 - `user search --user-type`：douyin
 - `user items --sort` 取值：bilibili latest / views / collects
 - `user items --keyword`：bilibili
+- `user items --on-sale`：xianyu
 - `user collects --area`：jd
 - `user collects --mode`：mteam
 
