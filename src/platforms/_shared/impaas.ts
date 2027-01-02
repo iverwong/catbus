@@ -143,6 +143,7 @@ const realConnect: Connect = (url, headers, ctx) =>
     headers: headers.filter(([k]) => !/^(host|connection)$/i.test(k)),
     ...(ctx.config.proxy ? { proxy: ctx.config.proxy } : {}),
     signal: ctx.signal,
+    useHttpTrust: ctx.platform.id === 'xianyu',
   })
 
 let connector: Connect = realConnect

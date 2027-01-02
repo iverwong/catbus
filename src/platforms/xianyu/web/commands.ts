@@ -270,10 +270,20 @@ async function peerOf(im: Im, x: Xianyu, cid: string): Promise<string> {
   let pages = 0
   let more = false
   for await (const page of im.historyPages(cid, FIRST_CURSOR)) {
+    const peers = new Set<string>()
     for (const model of page.models) {
+      const m = (model as any)?.message
+      const matches = (value: unknown, id: string) =>
+        (typeof value === 'string' || Number.isSafeInteger(value)) && (String(value) === id || value === id + '@goofish')
+      if (!matches(m?.cid, cid)) throw new CatbusError('UPSTREAM', '回复会话无法核实，已停止')
       const sender = norm.historyMessage(model, cid).from?.id
-      if (sender && sender !== x.myId) return sender
+      if (!sender) continue
+      if (!/^[1-9]\d*$/.test(sender) || [m.extension?.senderUserId, m.sender?.uid].some((v) => v != null && !matches(v, sender)))
+        throw new CatbusError('UPSTREAM', '消息发送者标识不一致，已停止')
+      if (sender !== x.myId) peers.add(sender)
     }
+    if (peers.size > 1) throw new CatbusError('UPSTREAM', '会话中有多个对方，已停止')
+    if (peers.size === 1) return [...peers][0]!
     more = page.hasMore
     if (++pages >= PEER_PAGES) break
   }
@@ -312,6 +322,8 @@ export async function msgSend(ctx: Ctx): Promise<Message> {
   x.requireLogin()
   const o = ctx.options as { to?: string; conversation?: string; item?: string; image?: string[]; video?: string }
   if (o.video != null) throw new CatbusError('UNSUPPORTED', '闲鱼私信不支持发视频')
+  if (o.conversation != null && (o.to != null || o.item != null)) throw new CatbusError('USAGE', '指定会话不能同时指定用户或商品')
+  const existing = o.conversation == null ? null : resolveConversation(o.conversation)
   const chat = await chatTarget(x, o)
 
   const outgoing: { media: Media[]; message: OutgoingMessage }[] = []
@@ -332,7 +344,7 @@ export async function msgSend(ctx: Ctx): Promise<Message> {
       cid = created
       peer = chat.peer
     } else {
-      cid = resolveConversation(o.conversation!)
+      cid = existing!
       peer = await peerOf(im, x, cid)
     }
     let last!: Message

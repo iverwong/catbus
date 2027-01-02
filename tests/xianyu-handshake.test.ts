@@ -1,11 +1,11 @@
 import { expect, it, vi } from 'vitest'
-import { RequestError, websocket } from 'wreq-js'
+import { RequestError, createSession, websocket } from 'wreq-js'
 import { toNetworkError } from '../src/core/http.js'
 import { handshakeHint } from '../src/platforms/xianyu/web/handshake.js'
 import { impaas } from '../src/platforms/_shared/impaas.js'
 import { makeCtx } from './golden.js'
 
-vi.mock('wreq-js', async (original) => ({ ...(await original<object>()), websocket: vi.fn() }))
+vi.mock('wreq-js', async (original) => ({ ...(await original<object>()), websocket: vi.fn(), createSession: vi.fn() }))
 
 it.each([
   ['CERT_HAS_EXPIRED', 'tls', 'CERT_EXPIRED'],
@@ -31,6 +31,10 @@ it.each([null, 'http://example.invalid:1234'])('显式代理透传至 WSS 客户
   const socket = vi.mocked(websocket)
   expect(vi.isMockFunction(socket)).toBe(true)
   socket.mockReset().mockRejectedValue(new RequestError('invalid peer certificate: UnknownIssuer'))
+  const close = vi.fn(async () => {})
+  vi.mocked(createSession)
+    .mockReset()
+    .mockResolvedValue({ websocket: socket, close } as unknown as Awaited<ReturnType<typeof createSession>>)
   const client = impaas({
     url: 'wss://example.invalid/',
     headers: () => [],
@@ -45,11 +49,14 @@ it.each([null, 'http://example.invalid:1234'])('显式代理透传至 WSS 客户
     code: 'NETWORK',
     detail: { kind: 'tls' },
   })
-  expect(socket).toHaveBeenCalledExactlyOnceWith('wss://example.invalid/', {
-    headers: [],
+  expect(close).toHaveBeenCalledOnce()
+  expect(socket).toHaveBeenCalledExactlyOnceWith('wss://example.invalid/', { headers: [], binaryType: 'nodebuffer' })
+  expect(createSession).toHaveBeenCalledExactlyOnceWith({
+    trustStore: 'combined',
+    insecure: false,
+    emulation: undefined,
+    proxy: proxy ?? undefined,
     browser: 'chrome',
     os: 'windows',
-    binaryType: 'nodebuffer',
-    ...(proxy ? { proxy } : {}),
   })
 })

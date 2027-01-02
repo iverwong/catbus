@@ -19,6 +19,18 @@ function field(value: unknown): string {
   return s
 }
 
+// Never round long identifiers or coerce objects into displayed text.
+function numericId(value: unknown) {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return null
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  const id = plainId(value)
+  return /^[1-9]\d*$/.test(id) ? id : null
+}
+
+function text(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
 function rows(list: unknown, myId: string) {
   if (!Array.isArray(list)) invalid()
   const out = new Map<string, Conversation>()
@@ -27,18 +39,26 @@ function rows(list: unknown, myId: string) {
     const id = plainId(field(session?.sessionId ?? session?.cid))
     if (!id) invalid()
     if (out.has(id)) continue
-    const last = row.lastMessage ?? row.lastMsg ?? session.lastMsg
-    const peer = plainId(row.receiverId ?? session.receiverId)
-    out.set(
+    const last = row.lastMessage ?? row.lastMsg ?? session.lastMessage ?? session.lastMsg
+    const message = last?.message ?? last
+    const ext = message?.extension
+    const receiver = numericId(row.receiverId ?? session.receiverId)
+    const sender = numericId(ext?.senderUserId ?? message?.sender?.uid)
+    const peer = receiver && receiver !== myId ? receiver : sender && sender !== myId ? sender : null
+    const name = peer === receiver ? text(row.receiverNick ?? session.receiverNick) : text(ext?.reminderTitle)
+    const unread = row.unreadCount ?? session.unreadCount
+    const itemId = numericId(row.itemId ?? session.itemId ?? session.extension?.itemId)
+    const conversation = n.conversation({
       id,
-      n.conversation({
-        id,
-        peer: peer && peer !== myId ? n.userRef({ id: peer, name: row.receiverNick ?? session.receiverNick, url: userUrl(peer) }) : null,
-        unread: n.count(row.unreadCount ?? session.unreadCount),
-        last_message: n.str(last?.contentSummary ?? last?.summary),
-        updated_at: n.time(session.lastMsgTime ?? last?.createdAt),
-      }),
-    )
+      peer: peer ? n.userRef({ id: peer, name, url: userUrl(peer) }) : null,
+      unread:
+        (typeof unread === 'number' || typeof unread === 'string') && /^\d+$/.test(String(unread)) && Number.isSafeInteger(Number(unread))
+          ? Number(unread)
+          : null,
+      last_message: text(last?.contentSummary) ?? text(last?.summary) ?? text(ext?.reminderContent) ?? text(message?.content?.custom?.summary),
+      updated_at: n.time(session.lastMsgTime ?? row.lastMsgTime ?? last?.createdAt ?? message?.createAt),
+    })
+    out.set(id, Object.assign(conversation, { item_id: itemId }))
   }
   return [...out.values()]
 }

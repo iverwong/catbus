@@ -1,4 +1,4 @@
-import { websocket, type WebSocketOptions } from 'wreq-js'
+import { createSession, type Session, websocket, type WebSocketOptions } from 'wreq-js'
 import { CatbusError } from './errors.js'
 import { toNetworkError } from './http.js'
 import { sleep } from './rand.js'
@@ -13,8 +13,8 @@ export interface Socket {
 }
 
 /** 打开一个 WebSocket。消息按到达顺序进入 messages；连接关闭或 signal 中止时迭代结束，出错时抛出。 */
-export async function openSocket(url: string, options: WebSocketOptions & { signal?: AbortSignal } = {}): Promise<Socket> {
-  const { signal, ...wsOptions } = options
+export async function openSocket(url: string, options: WebSocketOptions & { signal?: AbortSignal; useHttpTrust?: boolean } = {}): Promise<Socket> {
+  const { signal, useHttpTrust, ...wsOptions } = options
   const queue: (string | Buffer)[] = []
   let wake: (() => void) | null = null
   let done = false
@@ -25,9 +25,22 @@ export async function openSocket(url: string, options: WebSocketOptions & { sign
     w?.()
   }
   let ws
+  let session: Session | undefined
+  function release() {
+    const active = session
+    session = undefined
+    if (active) void active.close().catch(() => {})
+  }
   try {
-    ws = await websocket(url, { browser: 'chrome', os: 'windows', ...wsOptions, binaryType: 'nodebuffer' } as WebSocketOptions)
+    if (useHttpTrust) {
+      // wreq-js 3.2 standalone WS skips the HTTP transport's combined root store.
+      // This connection owns a fresh, empty session. Do not reuse a cookie jar or retry.
+      const { browser = 'chrome', os = 'windows', proxy, emulation, ...upgrade } = wsOptions
+      session = await createSession({ browser, os, proxy, emulation, trustStore: 'combined', insecure: false })
+      ws = await session.websocket(url, { ...upgrade, binaryType: 'nodebuffer' })
+    } else ws = await websocket(url, { browser: 'chrome', os: 'windows', ...wsOptions, binaryType: 'nodebuffer' } as WebSocketOptions)
   } catch (err) {
+    release()
     throw toNetworkError(err)
   }
   ws.onmessage = (e) => {
@@ -35,16 +48,25 @@ export async function openSocket(url: string, options: WebSocketOptions & { sign
     notify()
   }
   ws.onclose = () => {
+    release()
     done = true
     notify()
   }
   ws.onerror = (e) => {
+    release()
     failure = new Error(String((e as { message?: string }).message ?? 'WebSocket 出错'))
     done = true
     notify()
   }
+  const close = () => {
+    try {
+      ws.close()
+    } finally {
+      release()
+    }
+  }
   const onAbort = () => {
-    ws.close()
+    close()
     done = true
     notify()
   }
@@ -53,7 +75,7 @@ export async function openSocket(url: string, options: WebSocketOptions & { sign
     send: async (data) => {
       await ws.send(data as never)
     },
-    close: () => ws.close(),
+    close,
     messages: {
       async *[Symbol.asyncIterator]() {
         try {
@@ -65,7 +87,7 @@ export async function openSocket(url: string, options: WebSocketOptions & { sign
           if (failure) throw failure
         } finally {
           signal?.removeEventListener('abort', onAbort)
-          if (!done) ws.close()
+          if (!done) close()
         }
       },
     },
@@ -80,7 +102,11 @@ const MAX_UPSTREAM_FAILURES = 5
  * 重连解决不了的错误直接抛出：登录态失效、风控、参数错误等（NETWORK、UPSTREAM 以外的 CatbusError）；
  * UPSTREAM（例如房间不存在）连续 5 次、中间一条事件都没收到时也抛出。其余错误（断线）一直重连。
  */
-export async function* reconnecting<T>(ctx: HandlerContext, connect: (attempt: number) => AsyncIterable<T>, options: { maxDelay?: number } = {}): AsyncIterable<T> {
+export async function* reconnecting<T>(
+  ctx: HandlerContext,
+  connect: (attempt: number) => AsyncIterable<T>,
+  options: { maxDelay?: number } = {},
+): AsyncIterable<T> {
   let attempt = 0
   let upstreamFailures = 0
   while (!ctx.signal.aborted) {

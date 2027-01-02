@@ -20,7 +20,13 @@ if (!mode) {
       assert(!child.stdout.includes('PRIVATE_FIXTURE'))
       return JSON.parse(child.stdout.toString())
     }
-    const id = run('list').data[0].id
+    const [row, sparse] = run('list').data
+    const id = row.id
+    assert.equal(row.peer.id, '2200000999')
+    assert.equal(row.item_id, '123')
+    assert.equal(row.unread, 0)
+    assert.equal(row.last_message, '模拟')
+    assert.equal(sparse.unread, null)
     assert.equal(id, '90071992547409931234')
     const success = run('history', id)
     assert.equal(success.data.length, 1)
@@ -48,7 +54,9 @@ if (!mode) {
       if (scenario === 'reject') assert.equal(error.detail.protocol_code, 403)
       console.log(scenario, error.code, stage)
     }
-    console.log('list -> history --limit 1 OK')
+    const reply = run('reply', id)
+    assert.equal(reply.data?.conversation_id, id)
+    console.log('list -> history --limit 1 -> mock reply OK')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -68,7 +76,27 @@ if (!mode) {
   }
   mockSender((p) => {
     if (mode === 'token') throw Object.assign(Error('timeout PRIVATE_FIXTURE'), { name: 'AbortError' })
-    const body = mode === 'list' ? { ret: ['SUCCESS'], data: { sessions: [{ sessionId: cid }], hasMore: false } } : fixture.responses[0].body
+    const body =
+      mode === 'list'
+        ? {
+            ret: ['SUCCESS'],
+            data: {
+              sessions: [
+                {
+                  session: {
+                    sessionId: cid,
+                    receiverId: '2200000999',
+                    itemId: '123',
+                    unreadCount: 0,
+                    lastMessage: { contentSummary: '模拟', createdAt: 1700000000000 },
+                  },
+                },
+                { sessionId: '12' },
+              ],
+              hasMore: false,
+            },
+          }
+        : fixture.responses[0].body
     return fakeResponse(body, { status: 200, url: p.url })
   })
   const { CatbusError } = await load('core/errors.js')
@@ -76,12 +104,20 @@ if (!mode) {
     if (mode === 'tls') throw new CatbusError('NETWORK', 'invalid peer certificate: UnknownIssuer PRIVATE_FIXTURE', { detail: { kind: 'tls' } })
     if (mode === 'blocked') throw new CatbusError('NETWORK', 'HTTP error: 403 Forbidden PRIVATE_FIXTURE', { detail: { kind: 'connect' } })
     if (mode === 'connect') throw Error('PRIVATE_FIXTURE')
+    let ack
+    const sent = new Promise((r) => (ack = r))
     let reply, stop
     const request = new Promise((r) => (reply = r))
     const end = new Promise((r) => (stop = r))
     return {
       async send(data) {
         const f = JSON.parse(data)
+        if (f.lwp === '/r/MessageSend/sendByReceiverScope') {
+          assert.equal(mode, 'reply')
+          assert.equal(f.body[0].cid, cid)
+          assert.deepEqual(f.body[1].actualReceivers, ['2200000999@goofish', '2200000001@goofish'])
+          ack(f.headers.mid)
+        }
         if (f.lwp === '/r/MessageManager/listUserMessages') {
           assert.equal(f.body[0], cid)
           reply(f.headers.mid)
@@ -102,12 +138,18 @@ if (!mode) {
             response.body = { reason: 'PRIVATE_FIXTURE' }
           }
           yield JSON.stringify(response)
+          if (mode === 'reply') yield JSON.stringify({ code: 200, headers: { mid: await sent }, body: { messageId: 'mock' } })
           await end
         },
       },
     }
   })
-  const args = mode === 'list' ? ['list'] : ['history', process.argv[4], '--limit', '1']
+  const args =
+    mode === 'list'
+      ? ['list']
+      : mode === 'reply'
+        ? ['send', '模拟回复', '--conversation', process.argv[4]]
+        : ['history', process.argv[4], '--limit', '1']
   process.argv = [process.execPath, join(root, 'cli/main.js'), 'xianyu', 'msg', ...args, '-a', 'default']
   await load('cli/main.js')
 }

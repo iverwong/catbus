@@ -1,6 +1,6 @@
-# Catbus 闲鱼维护版 0.3.0-iver.11 候选版
+# Catbus 闲鱼维护版 0.3.0-iver.12 候选版
 
-本轮仅验收 [WebSocket 握手诊断](xianyu-wss-iver11.md)。保留 [历史查询](xianyu-history-iver10.md)、[登录脱敏日志](xianyu-login-iver9.md) 和 [离线订单工具](xianyu-orders.md)。不进行在线重试。
+本版见 [消息修复、能力矩阵与验收](xianyu-iver12.md)。保留 [历史查询](xianyu-history-iver10.md)、[登录脱敏日志](xianyu-login-iver9.md) 和 [离线订单工具](xianyu-orders.md)。不自动部署。
 基于 cv-cat/catbus 的 v0.3.0（87dfce4），维护分支 iver/0.3.0。沿用 MIT 许可、原命令入口、凭证格式、账号隔离及签名客户端。没有新增运行时依赖。参考 DoLovya/pyxianyu 6d66603（MIT）和 EarthChen/xianyu-sdk-ts abbc1ce（package.json 声明 MIT，未见独立许可证），只核对接口，没有引入其源码或运行时。
 
 ## 安装与回滚
@@ -9,7 +9,7 @@
 
 ```sh
 sha256sum -c SHA256SUMS
-npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.11.tgz
+npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.12.tgz
 B=./candidate/node_modules/.bin/catbus
 "$B" --version
 ./candidate/node_modules/.bin/catbus-orders --help

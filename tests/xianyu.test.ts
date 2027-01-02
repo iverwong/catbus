@@ -706,6 +706,90 @@ describe('xianyu auth', () => {
     expect(r.result?.env.error.code).toBe('USAGE')
   })
 
+  it('合成商品 CLI 图片发布后按返回 ID 独立回读', async () => {
+    await writeCredential(ctxOf().credential)
+    const posted = await replay(loadCase('xianyu', 'publish'), () =>
+      cli('xianyu', 'item', 'publish', '--text', '九成新机械键盘', '--price', '199.9', '--image', pngFile(), '-a', 'default'),
+    )
+    expect(posted.result?.env.data?.id).toBe(ITEM_ID)
+    expect(posted.requests).toHaveLength(4)
+    const c = loadCase('xianyu', 'item_detail')
+    const itemDO = {
+      itemId: ITEM_ID,
+      sellerId: MY_ID,
+      soldPrice: '199.90',
+      desc: '九成新机械键盘',
+      imageInfos: [{ url: 'https://example.invalid/mock.png' }],
+    }
+    c.responses[0]!.body = { ret: ['SUCCESS'], data: { itemDO } }
+    const read = await replay(c, () => cli('xianyu', 'item', 'get', posted.result!.env.data.id, '-a', 'default'))
+    expect(read.requests).toHaveLength(1)
+    expect(read.result?.env.data).toMatchObject({ id: ITEM_ID, author: { id: MY_ID }, price: { amount: 199.9 }, media: [{ type: 'image' }] })
+  })
+  it.each(['edit', 'downshelf', 'reshelf', 'polish'])('合成商品写入和归属保护 %s', async (action) => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu', 'item_detail')
+    const itemDO = { itemId: ITEM_ID, sellerId: MY_ID, itemStatus: action === 'reshelf' ? 2 : 0 }
+    const details = { ...itemDO, itemPriceDTO: { priceInCent: '1000' }, itemTextDTO: { desc: '模拟' }, imageInfoDOList: [{}] }
+    const edit = action === 'edit' || action === 'reshelf'
+    c.responses = [{ itemDO }, ...(edit ? [details] : []), { success: true }].map((data) => ({
+      status: 200,
+      headers: {},
+      body: { ret: ['SUCCESS'], data },
+    }))
+    const run = () =>
+      replay(c, () => cli('xianyu', 'item', action, ITEM_ID, ...(action === 'edit' ? ['--price', '12.55'] : []), '-a', 'default', '--yes'))
+    const ok = await run()
+    expect(ok.result?.env.data).toMatchObject({ id: ITEM_ID })
+    expect(ok.requests).toHaveLength(edit ? 3 : 2)
+    if (action === 'edit') expect(JSON.parse(new URLSearchParams(String(ok.requests[2]!.body)).get('data')!).itemPriceDTO.priceInCent).toBe('1255')
+    itemDO.sellerId = PEER_ID
+    const denied = await run()
+    expect(denied.requests).toHaveLength(1)
+    expect(denied.result?.env.error.code).toBe('AUTH_REQUIRED')
+  })
+
+  it('CLI 摘要区分缺失、零未读和有明确关联的商品', async () => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu', 'refresh_token')
+    const lastMessage = {
+      message: { createAt: 1700000000000, extension: { senderUserId: PEER_ID, reminderTitle: '模拟', reminderContent: '模拟摘要' } },
+    }
+    const sessions = [
+      { session: { sessionId: CID, lastMessage, extension: { itemId: ITEM_ID }, unreadCount: '0' } },
+      { sessionId: '22' },
+      { sessionId: '23', receiverId: MY_ID, unreadCount: -1, lastMsg: { summary: {} }, itemId: 9007199254740992 },
+    ]
+    c.responses = [{ status: 200, headers: {}, body: { ret: ['SUCCESS'], data: { sessions, hasMore: false } } }]
+    const r = await replay(c, () => cli('xianyu', 'msg', 'list', '--limit', '15', '-a', 'default'))
+    expect(r.requests).toHaveLength(1)
+    expect(r.result?.env.data).toMatchObject([
+      { id: CID, item_id: ITEM_ID, peer: { id: PEER_ID, name: '模拟' }, unread: 0, last_message: '模拟摘要', updated_at: expect.any(String) },
+      { id: '22', item_id: null, peer: null, unread: null, last_message: null, updated_at: null },
+      { id: '23', item_id: '9007199254740992', peer: null, unread: null, last_message: null, updated_at: null },
+    ])
+  })
+  it.each(['cid', 'multiple', 'conflict', 'missing'] as const)('回复无法核实原会话或收件人即停 %s', async (mode) => {
+    const c = loadCase('xianyu', 'ws_history')
+    const script = c.result.server
+    const frame = JSON.parse(script[1].data)
+    const m = frame.body.userMessageModels[1].message
+    if (mode === 'cid') m.cid = '999@goofish'
+    if (mode === 'multiple') m.extension.senderUserId = '123'
+    if (mode === 'conflict') m.sender = { uid: '456' }
+    if (mode === 'missing') delete m.cid
+    script[1].data = JSON.stringify(frame)
+    const { state, restore } = fakeConnect(script)
+    try {
+      const { error } = await replay(c, () => msgSend(ctxOf({ args: { text: '测试' }, options: { conversation: CID } })))
+      expect(error).toMatchObject({ code: 'UPSTREAM' })
+      expect(state.sent.map((s) => JSON.parse(s).lwp).filter(Boolean)).toEqual(['/reg', '/r/SyncStatus/ackDiff', '/r/MessageManager/listUserMessages'])
+      expect(state.closed).toBe(true)
+    } finally {
+      restore()
+    }
+  })
+
   it('msg list 默认查询已有会话，保留大整数双游标，分页不调用发送接口',async()=>{
     await writeCredential(ctxOf().credential)
     const c=loadCase('xianyu','refresh_token')
