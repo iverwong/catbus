@@ -90,7 +90,7 @@ function body(payload: any, summary: unknown): Body {
       media: pics.map((p) => n.media({ type: 'image', url: n.url(p.url) ?? '', width: n.count(p.width), height: n.count(p.height) })),
     }
   }
-  if (payload == null) return { type: 'other', text: n.str(summary), media: [] }
+  if (!payload?.dxCard && !payload?.card) return { type: 'other', text: n.str(summary), media: [] }
   return { type: 'card', text: n.str(summary) ?? n.str(payload?.dxCard?.item?.main?.exContent?.title), media: [] }
 }
 

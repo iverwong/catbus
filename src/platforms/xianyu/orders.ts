@@ -87,6 +87,7 @@ export function parseOrders(text: string) {
   return [...seen.values()].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '') || a.order_id.localeCompare(b.order_id))
 }
 export const querySchema = z.strictObject({
+  item: record.shape.order_id.optional(),
   direction: record.shape.direction.optional(),
   status: z.enum(states).optional(),
   keyword: label.optional(),
@@ -103,6 +104,7 @@ export function listOrders(rows: ReturnType<typeof parseOrders>, options: unknow
   const q = querySchema.parse(options)
   const matches = rows.filter(
     (o) =>
+      (!q.item || o.item_id === q.item) &&
       (!q.direction || o.direction === q.direction) &&
       (!q.status || o.status_code === q.status) &&
       (!q.keyword || o.title.toLowerCase().includes(q.keyword.toLowerCase())),

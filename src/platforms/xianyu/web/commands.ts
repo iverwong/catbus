@@ -1,3 +1,4 @@
+import { snapshot, annotate, observe } from './recent.js'
 import { handshakeHint } from './handshake.js'
 import { LoginDiagnostic } from './login-diagnostic.js'
 import { newest, summaries } from './conversations.js'
@@ -201,7 +202,15 @@ export async function itemPublish(ctx: Ctx) {
 // ================================================================ msg
 
 /** 消息记录：在一条连接上往更早翻，输出从旧到新；游标见 _shared/impaas.ts 的 history。 */
-export async function msgHistory(ctx: Ctx) {
+export function msgHistory(ctx: Ctx) {
+  return readHistory(ctx, false)
+}
+
+export function msgRecent(ctx: Ctx) {
+  return readHistory(ctx, true)
+}
+
+async function readHistory(ctx: Ctx, recent: boolean) {
   const x = xianyu(ctx)
   x.requireLogin()
   let readySeen = false
@@ -209,23 +218,30 @@ export async function msgHistory(ctx: Ctx) {
   const started = performance.now()
   try {
     const cid = resolveConversation(ctx.args.conversation!)
-    return await history(
-      ctx,
-      () =>
-        openIm(x, {
-          onStage(next) {
-            if (next === 'VULCAN') readySeen = true
-            else stage = next
-          },
-        }),
-      cid,
-      (m) => {
+    const open = () =>
+      openIm(x, {
+        onStage(next) {
+          if (next === 'VULCAN') readySeen = true
+          else stage = next
+        },
+      })
+    if (recent) {
+      const im = await open()
+      try {
+        await im.ready()
+        const page = await im.historyPage(cid, FIRST_CURSOR, true)
         stage = 'DECODE'
-        const message = norm.historyMessage(m, cid)
-        if (message.conversation_id !== cid) throw new CatbusError('UPSTREAM', '历史响应会话不匹配')
-        return message
-      },
-    )
+        return snapshot(page.models, cid, x.myId, ctx.options.sinceId as string | undefined)
+      } finally {
+        im.close()
+      }
+    }
+    return await history(ctx, open, cid, (m) => {
+      stage = 'DECODE'
+      const message = norm.historyMessage(m, cid)
+      if (message.conversation_id !== cid) throw new CatbusError('UPSTREAM', '历史响应会话不匹配')
+      return annotate(message, (m as any)?.message?.extension, x.myId, undefined, (m as any)?.message?.sender?.uid)
+    })
   } catch (err) {
     throw historyFailure(stage, err, started, readySeen, Boolean(ctx.config.proxy))
   }
@@ -377,7 +393,7 @@ function pushedMessages(x: Xianyu, frame: unknown): Message[] {
   for (const decoded of pushedPayloads(frame, decrypt, x.ctx)) {
     const message = norm.pushMessage(decoded)
     // 自己发出的消息不输出
-    if (message && message.from?.id !== x.myId) out.push(message)
+    if (message && message.from?.id !== x.myId) out.push(annotate(message, (decoded as any)?.[1]?.[10], x.myId, (decoded as any)?.[1]?.[5]))
   }
   return out
 }
@@ -428,11 +444,14 @@ export async function msgList(ctx: Ctx) {
   try {
     for await (const frame of im.pushFrames()) {
       for (const m of pushedMessages(x, frame)) {
-        if (m.conversation_id)
-          recent.set(m.conversation_id, { id: m.conversation_id, peer: m.from, unread: null, last_message: m.text, updated_at: m.created_at })
+        observe(recent, m)
       }
     }
-    return paged([...recent.values()], null, false)
+    return paged(
+      [...recent.values()].sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0)),
+      null,
+      false,
+    )
   } finally {
     clearTimeout(timer)
     im.close()

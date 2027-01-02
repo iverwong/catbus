@@ -74,9 +74,16 @@ export default definePlatform({
         'keyword suggest': 'none',
 
         'msg list': impl('partial', 'msgList', {
-          summary: '最近会话与历史分页',
+          summary: '会话目录（不保证时间顺序）',
           note: '默认读取会话摘要，--source newest 使用实验性 WS 分页，--seconds 只监听新来信',
           options: { source: z.enum(['sync', 'newest']).optional(), seconds: z.number().int().min(1).max(60).optional() },
+        }),
+        'msg recent': impl('partial', 'msgRecent', {
+          summary: '单会话首屏，按已见消息 ID 检查增量（不推断未读）',
+          args: [{ name: 'conversation', summary: '会话 ID' }],
+          auth: 'required',
+          output: '{state,latest,checkpoint,incoming_since}',
+          options: { sinceId: z.string().regex(/^[a-zA-Z0-9_.:-]{1,128}$/).optional().describe('上次同账号同会话的 checkpoint') },
         }),
         'msg history': impl('full', 'msgHistory'),
         'msg send': impl('full', 'msgSend', {

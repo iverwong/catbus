@@ -267,9 +267,11 @@ export class Im {
   }
 
   /** 取一页消息记录（上游 list_all_conversations 循环里的一次请求）。游标没往前走时按没有更多处理，免得原地打转。 */
-  async historyPage(cid: string, cursor: string): Promise<HistoryPage> {
+  async historyPage(cid: string, cursor: string, strict = false): Promise<HistoryPage> {
     if (!this.failure) this.onStage?.('HISTORY_SEND')
     const body = (await this.request(listFrame(this.p, cid, cursor))).body ?? {}
+    if (strict && (!Array.isArray(body.userMessageModels) || (body.code != null && !['0', '200'].includes(String(body.code)))))
+      throw new CatbusError('UPSTREAM', '无法确认历史页结构')
     const nextCursor = body.nextCursor == null ? null : String(body.nextCursor)
     const hasMore = Number(body.hasMore) === 1 && nextCursor != null && nextCursor !== cursor
     return { models: (body.userMessageModels as unknown[]) ?? [], nextCursor, hasMore }

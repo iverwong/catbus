@@ -28,6 +28,20 @@ if (!mode) {
     assert.equal(row.last_message, '模拟')
     assert.equal(sparse.unread, null)
     assert.equal(id, '90071992547409931234')
+    const baseline = run('recent', id).data
+    assert.equal(baseline.state, 'baseline')
+    assert.equal(baseline.checkpoint, 'm3')
+    assert.equal(baseline.unread, null)
+    assert.equal(baseline.incoming_since, null)
+    const delta = run('delta', id).data
+    assert.equal(delta.state, 'matched')
+    assert.deepEqual(
+      delta.incoming_since.map((m) => m.id),
+      ['m2', 'm3'],
+    )
+    assert.equal(delta.item_id, '123')
+    assert.equal(run('empty', id).data.state, 'empty')
+    assert.equal(run('invalid', id).ok, false)
     const success = run('history', id)
     assert.equal(success.data.length, 1)
     assert.equal(success.data[0].conversation_id, id)
@@ -133,6 +147,9 @@ if (!mode) {
           const response = JSON.parse(fixture.result.server[1].data)
           response.headers.mid = await request
           if (mode !== 'mismatch') for (const model of response.body.userMessageModels) model.message.cid = cid
+          if (mode === 'delta') response.body.userMessageModels[0].message.extension.itemId = '123'
+          if (mode === 'empty') response.body.userMessageModels = []
+          if (mode === 'invalid') response.body = {}
           if (mode === 'reject') {
             response.code = 403
             response.body = { reason: 'PRIVATE_FIXTURE' }
@@ -144,8 +161,9 @@ if (!mode) {
       },
     }
   })
-  const args =
-    mode === 'list'
+  const args = ['recent', 'empty', 'invalid', 'delta'].includes(mode)
+    ? ['recent', process.argv[4], ...(mode === 'delta' ? ['--since-id', 'm1'] : [])]
+    : mode === 'list'
       ? ['list']
       : mode === 'reply'
         ? ['send', '模拟回复', '--conversation', process.argv[4]]

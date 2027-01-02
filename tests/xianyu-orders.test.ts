@@ -61,3 +61,10 @@ it('先筛选再分页，缺失时间排最后', () => {
   expect(listOrders(rows, { status: 'completed' }).total).toBe(0)
   for (const q of [{ limit: '101' }, { cursor: '-1' }, { direction: 'all' }, { status: 'xxx' }]) expect(() => listOrders(rows, q)).toThrow()
 })
+
+it('按商品 ID 精确筛选，不用订单号或标题推断关联', () => {
+  const rows = parse({ ...buy, item_id: '234' }, sell)
+  expect(listOrders(rows, { item: '234' }).data.map(row => row.direction)).toEqual(['buy'])
+  expect(listOrders(rows, { item: '23' }).total).toBe(0)
+  expect(() => listOrders(rows, { item: '1e2' })).toThrow()
+})

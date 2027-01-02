@@ -70,7 +70,7 @@ describe('注册表', () => {
       ],
       kuaishou: [],
       weibo: [],
-      xianyu: ['item downshelf', 'item edit', 'item polish', 'item reshelf'],
+      xianyu: ['item downshelf', 'item edit', 'item polish', 'item reshelf', 'msg recent'],
       taobao: [],
       jd: ['cart count', 'coupon list', 'order list'],
       x: ['article delete', 'article publish'],

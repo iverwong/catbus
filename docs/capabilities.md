@@ -301,7 +301,7 @@
 |---|---|
 | tiktok | `folder add` ✓ |
 | bilibili | `item edit` ✓ · `item coin` ✓ · `item triple` ✓ · `item subtitles` ✓ · `comment pin` ✓ · `comment unpin` ✓ · `danmaku list` ✓ · `danmaku send` ✓ · `dynamic publish` ✓ · `dynamic delete` ✓ · `article publish` ✓ · `draft get` ✓ · `draft delete` ✓ |
-| xianyu | `item edit` ◐ · `item downshelf` ◐ · `item reshelf` ◐ · `item polish` ◐ |
+| xianyu | `item edit` ◐ · `item downshelf` ◐ · `item reshelf` ◐ · `item polish` ◐ · `msg recent` ◐ |
 | jd | `order list` ✓ · `cart count` ✓ · `coupon list` ✓ |
 | x | `article publish` ✓ · `article delete` ✓ |
 | 12306 | `station search` ✓ · `ticket search` ✓ · `ticket price` ✓ · `route get` ✓ · `transfer search` ✓ |

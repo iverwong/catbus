@@ -6,14 +6,14 @@ import { listOrders, parseOrders } from '../platforms/xianyu/orders.js'
 
 const usage = `仅处理本地文件，不登录、不联网。输入为 JSON 数组或固定列 TSV。
 catbus-orders import <输入> <新文件.json>
-catbus-orders list <文件> [--direction buy|sell] [--status unknown|pending_payment|pending_shipment|in_transit|pending_review|completed|closed|refunding|refunded] [--keyword 商品] [--limit 1..100] [--cursor 偏移量]
+catbus-orders list <文件> [--direction buy|sell] [--status unknown|pending_payment|pending_shipment|in_transit|pending_review|completed|closed|refunding|refunded] [--item 商品ID] [--keyword 商品] [--limit 1..100] [--cursor 偏移量]
 catbus-orders get <文件> <订单号>
 TSV 列顺序：direction order_id item_id title status actual_yuan created_at（制表符分隔）`
 async function main() {
   const str = { type: 'string' } as const
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { direction: str, status: str, keyword: str, limit: str, cursor: str, help: { type: 'boolean' } },
+    options: { item: str, direction: str, status: str, keyword: str, limit: str, cursor: str, help: { type: 'boolean' } },
   })
   if (values.help || !process.argv.slice(2).length) return console.log(usage)
   const [cmd, file, arg] = positionals
