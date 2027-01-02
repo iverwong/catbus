@@ -852,6 +852,88 @@ describe('xianyu auth', () => {
     }finally{restore()}
   })
 
+  it.each([
+    'pair',
+    'reverse',
+    'wrongOwner',
+    'duplicate',
+    'otherSeller',
+    'wrongType',
+    'unsafe',
+    'longWireId',
+    'hidden',
+    'wrongCid',
+    'wrongSender',
+    'wrongItem',
+    'withdrawn',
+    'missing',
+    'unknown',
+  ])('newest nested single %s', async (mode) => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu', 'ws_history_all')
+    const script = c.result.server.slice(0, 2)
+    const response = JSON.parse(script[1].data)
+    const chat = {
+      cid: mode === 'unsafe' ? 1e25 : CID + '@goofish',
+      pairFirst: mode === 'wrongOwner' ? '123' : mode === 'reverse' ? PEER_ID : MY_ID + '@goofish',
+      pairSecond: { uid: mode === 'reverse' || mode === 'duplicate' ? MY_ID : PEER_ID },
+      extension: { itemId: '90071992547409931234', itemSellerId: mode === 'otherSeller' ? '123' : MY_ID },
+    }
+    const message = {
+      cid: mode === 'wrongCid' ? '123' : CID,
+      createAt: 1700000000123,
+      unreadCount: 7,
+      sender: { uid: mode === 'wrongSender' ? '123' : mode === 'reverse' ? MY_ID : PEER_ID },
+      extension: { reminderContent: 'PRIVATE_FIXTURE', reminderTitle: 'title', itemId: mode === 'wrongItem' ? '12' : chat.extension.itemId },
+    }
+    const user = {
+      singleChatConversation: chat,
+      redPoint: 2,
+      visible: mode === 'hidden' ? 0 : 1,
+      lastMessage: mode === 'missing' ? null : { message, msgStatus: mode === 'withdrawn' ? 0 : 1, readStatus: 1 },
+      PRIVATE_FIXTURE: CID,
+    }
+    const row = mode === 'unknown' ? { PRIVATE_FIXTURE: CID, [CID]: chat } : { type: mode === 'wrongType' ? 2 : 1, singleChatUserConversation: user }
+    response.body = { userConvs: [row, row], hasMore: 0, nextCursor: 10 }
+    script[1] = { ...script[1], data: mode === 'longWireId' ? JSON.stringify(response).replaceAll(JSON.stringify(chat.cid), '90071992547409931237') : JSON.stringify(response) }
+    const { state, restore } = fakeConnect(script)
+    try {
+      const r = await replay(c, () => cli('xianyu', 'msg', 'list', '--source', 'newest', '--limit', '5', '-a', 'default'))
+      expect(r.requests).toHaveLength(1)
+      expect(state.closed).toBe(true)
+      const env = r.result!.env
+      if (mode === 'longWireId') {
+        expect(env.data).toMatchObject([{ id: '90071992547409931237', last_message: null }])
+        return
+      }
+      if (['wrongOwner', 'duplicate', 'otherSeller', 'wrongType', 'unsafe', 'unknown'].includes(mode)) {
+        expect(env.error.detail.stage).toBe('ROW')
+        for (const secret of [CID, MY_ID, PEER_ID, 'PRIVATE_FIXTURE', chat.extension.itemId]) expect(JSON.stringify(env.error)).not.toContain(secret)
+        if (mode !== 'unknown')
+          expect(env.error.detail.row.fields.singleChatUserConversation.fields.singleChatConversation.fields.cid).toBe(typeof chat.cid)
+        return
+      }
+      if (mode === 'hidden') {
+        expect(env.data).toEqual([])
+        return
+      }
+      const valid = ['pair', 'reverse'].includes(mode)
+      expect(env.data).toMatchObject([
+        {
+          id: CID,
+          peer: { id: PEER_ID, name: mode === 'pair' ? 'title' : null },
+          item_id: chat.extension.itemId,
+          unread: null,
+          red_point: 2,
+          last_message: valid ? 'PRIVATE_FIXTURE' : null,
+          updated_at: valid ? '2023-11-14T22:13:20.123Z' : null,
+        },
+      ])
+    } finally {
+      restore()
+    }
+  })
+
   it('近期会话只接收推送，连接按时关闭', async()=>{
     await writeCredential(ctxOf().credential)
     const c=loadCase('xianyu','ws_listen')

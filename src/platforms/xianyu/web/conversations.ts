@@ -31,11 +31,61 @@ function text(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
+// Only the explicit single-chat envelope is eligible. Never search a row recursively for IDs.
+function participant(raw: any) {
+  return numericId(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.uid : raw)
+}
+
+function singleChat(row: any, me: string): Conversation | null {
+  const user = row.singleChatUserConversation
+  const chat = user?.singleChatConversation
+  if (![1, '1'].includes(row.type) || !chat || row.cid != null || row.sessionId != null || row.session != null) invalid()
+  if (user.visible != null && ![1, '1'].includes(user.visible)) return null
+  const id = numericId(chat.cid)
+  const a = participant(chat.pairFirst)
+  const b = participant(chat.pairSecond)
+  if (!id || !a || !b || a === b || (me !== a && me !== b)) invalid()
+  const peer = me === a ? b : a
+  const item = numericId(chat.extension?.itemId)
+  const seller = chat.extension?.itemSellerId
+  if (seller != null && ![a, b].includes(participant(seller) ?? '')) invalid()
+
+  const last = user.lastMessage
+  const msg = last?.message
+  const ext = msg?.extension
+  const senders = [msg?.sender, ext?.senderUserId].filter((v) => v != null).map(participant)
+  const consistent =
+    [1, '1'].includes(last?.msgStatus) &&
+    numericId(msg?.cid) === id &&
+    (msg.displayStyle == null || [1, '1'].includes(msg.displayStyle)) &&
+    senders.every((v) => v === a || v === b) &&
+    new Set(senders).size <= 1 &&
+    (ext?.itemId == null || (item !== null && numericId(ext.itemId) === item))
+  const name = consistent && senders[0] === peer ? text(ext?.reminderTitle) : null
+  const time =
+    consistent && (typeof msg.createAt === 'string' || typeof msg.createAt === 'number') && /^\d{13}$/.test(String(msg.createAt))
+      ? new Date(Number(msg.createAt)).toISOString()
+      : null
+  const conv = n.conversation({
+    id,
+    peer: n.userRef({ id: peer, name, url: userUrl(peer) }),
+    unread: null,
+    last_message: consistent ? (text(ext?.reminderContent) ?? text(msg.content?.custom?.summary) ?? text(msg.searchableContent?.summary)) : null,
+    updated_at: time,
+  })
+  return Object.assign(conv, { item_id: item, red_point: Number.isSafeInteger(user.redPoint) && user.redPoint >= 0 ? user.redPoint : null })
+}
+
 function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) {
   if (!Array.isArray(list)) invalid()
   const out = new Map<string, Conversation>()
   for (const row of list) {
     inspecting?.(row)
+    if (inspecting && row && Object.hasOwn(row, 'singleChatUserConversation')) {
+      const conv = singleChat(row, myId)
+      if (conv && !out.has(conv.id)) out.set(conv.id, conv)
+      continue
+    }
     const session = row?.session ?? row
     const id = plainId(field(session?.sessionId ?? session?.cid))
     if (!id) invalid()
@@ -117,6 +167,22 @@ const shapeKeys = [
   'conversation',
   'conversationId',
   'userConv',
+  'type',
+  'singleChatUserConversation',
+  'singleChatConversation',
+  'pairFirst',
+  'pairSecond',
+  'visible',
+  'redPoint',
+  'topRank',
+  'modifyTime',
+  'message',
+  'msgStatus',
+  'readStatus',
+  'createAt',
+  'displayStyle',
+  'sender',
+  'itemSellerId',
   'receiverId',
   'unreadCount',
   'lastMessage',

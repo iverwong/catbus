@@ -29,6 +29,19 @@ if (!mode) {
     assert.equal(sparse.unread, null)
     assert.equal(id, '90071992547409931234')
     assert.equal(run('newest', id).data[0].id, id)
+    const nested = run('newestSingle', id)
+    assert.equal(nested.data.length, 5)
+    assert.equal(nested.data[0].id, id)
+    assert.equal(nested.data[0].peer.id, '2200000999')
+    assert.equal(nested.data[0].unread, null)
+    assert.equal(nested.data[0].red_point, 3)
+    assert.equal(nested.data[0].item_id, '123')
+    assert.equal(nested.data[0].last_message, '模拟')
+    assert.equal(nested.page.has_more, true)
+    const failed = run('newestWrong', id).error
+    assert.equal(failed.detail.stage, 'ROW')
+    assert.equal(failed.detail.row.fields.singleChatUserConversation.fields.singleChatConversation.fields.cid, 'string')
+    assert(!JSON.stringify(failed).includes(id))
     for (const [scenario, stage] of [
       ['newestWrapped', 'LIST'],
       ['newestDenied', 'REPLY'],
@@ -166,6 +179,26 @@ if (!mode) {
           response.headers.mid = await request
           if (mode !== 'mismatch') for (const model of response.body.userMessageModels) model.message.cid = cid
           if (mode.startsWith('newest')) response.body = { userConvs: [{ cid }], hasMore: false }
+          if (mode === 'newestSingle' || mode === 'newestWrong') {
+            const userConvs = Array.from({ length: 20 }, (_, i) => {
+              const key = i ? String(i) : cid
+              return {
+                type: 1,
+                singleChatUserConversation: {
+                  singleChatConversation: {
+                    cid: key,
+                    pairFirst: mode === 'newestWrong' ? '42' : '2200000001',
+                    pairSecond: '2200000999',
+                    extension: { itemId: '123' },
+                  },
+                  lastMessage: { msgStatus: 1, message: { cid: key, createAt: 1700000000000, extension: { reminderContent: '模拟' } } },
+                  redPoint: 3,
+                  PRIVATE_FIXTURE: cid,
+                },
+              }
+            })
+            response.body = { userConvs, hasMore: 1, nextCursor: 1700000000000 }
+          }
           if (mode === 'newestWrapped') response.body = { data: response.body, PRIVATE_FIXTURE: cid }
           if (mode === 'newestDenied') {
             response.code = 401
