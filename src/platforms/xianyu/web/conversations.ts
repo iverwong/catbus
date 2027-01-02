@@ -31,10 +31,11 @@ function text(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
-function rows(list: unknown, myId: string) {
+function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) {
   if (!Array.isArray(list)) invalid()
   const out = new Map<string, Conversation>()
   for (const row of list) {
+    inspecting?.(row)
     const session = row?.session ?? row
     const id = plainId(field(session?.sessionId ?? session?.cid))
     if (!id) invalid()
@@ -92,26 +93,93 @@ export async function summaries(x: Xianyu, cursor: string | null) {
   return paged(list, 's.' + Buffer.from(JSON.stringify([index, id])).toString('base64url'), true)
 }
 
+// Never reflect arbitrary keys (a map key may itself be an account or session ID).
+const shapeKeys = [
+  'code',
+  'success',
+  'data',
+  'result',
+  'list',
+  'items',
+  'models',
+  'userConvs',
+  'conversations',
+  'conversationList',
+  'userConvModels',
+  'sessions',
+  'hasMore',
+  'nextCursor',
+  'cursor',
+  'next',
+  'session',
+  'sessionId',
+  'cid',
+  'conversation',
+  'conversationId',
+  'userConv',
+  'receiverId',
+  'unreadCount',
+  'lastMessage',
+  'lastMsg',
+  'lastMsgTime',
+  'itemId',
+  'extension',
+]
+
+function shape(value: unknown, depth = 0): unknown {
+  if (value === null) return 'null'
+  if (Array.isArray(value))
+    return { type: 'array', length: value.length, ...(depth < 3 && value.length ? { first: shape(value[0], depth + 1) } : {}) }
+  if (typeof value !== 'object' || depth >= 3) return typeof value
+  const fields = shapeKeys.filter((k) => Object.hasOwn(value, k))
+  return {
+    type: 'object',
+    fields: Object.fromEntries(fields.map((k) => [k, shape((value as Record<string, unknown>)[k], depth + 1)])),
+    other_count: Object.keys(value).length - fields.length,
+  }
+}
+
 export async function newest(x: Xianyu, cursor: string | null) {
   const raw = cursor ?? FIRST_CURSOR
   const start = Number(raw)
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(start) || start <= 0) throw new CatbusError('USAGE', '请使用 newest 返回的正整数游标')
-  const im = await openIm(x)
+  let im: Awaited<ReturnType<typeof openIm>> | undefined
+  let stage = 'CONNECT'
+  let body: any
+  let row: unknown
   try {
+    im = await openIm(x)
+    stage = 'READY'
     await im.ready()
-    const { body } = await im.request(newestFrame(start))
-    if (String(body?.code) === '400600001') throw new CatbusError('RISK_CONTROL', '闲鱼会话查询被限流，已停止')
-    if (body?.code != null && !['0', '200'].includes(String(body.code))) invalid()
-    const list = rows(body?.userConvs, x.myId)
+    stage = 'REPLY'
+    body = (await im.request(newestFrame(start))).body
+    stage = 'BODY'
+    if (!body || typeof body !== 'object' || Array.isArray(body)) invalid()
+    stage = 'STATUS'
+    if ([400600001, '400600001', 429, '429'].includes(body.code)) throw new CatbusError('RISK_CONTROL', '已停止')
+    if ((body.code != null && ![0, '0', 200, '200'].includes(body.code)) || (body.success != null && ![true, 1, '1', 'true'].includes(body.success)))
+      invalid()
+    stage = 'LIST'
+    if (!Array.isArray(body.userConvs)) invalid()
+    stage = 'ROW'
+    const list = rows(body.userConvs, x.myId, (value) => {
+      row = value
+    })
+    stage = 'MORE'
     if (!more(body)) return paged(list, null, false)
-    const next = Number(field(body.nextCursor))
+    stage = 'CURSOR'
+    const digits = field(body.nextCursor)
+    if (!/^\d+$/.test(digits)) invalid()
+    const next = Number(digits)
     if (!list.length || !Number.isSafeInteger(next) || next <= 0 || next >= start) invalid()
     return paged(list, next, true)
   } catch (err) {
-    // IMPaaS 错误可能携带服务端返回的会话正文。
-    if (err instanceof CatbusError && err.detail) throw new CatbusError(err.code, '闲鱼会话查询未完成，已停止')
-    throw err
+    // Even errors without detail can carry server text, notably an IM 401.
+    const code = err instanceof CatbusError ? err.code : 'UPSTREAM'
+    throw new CatbusError(code, '闲鱼最近会话查询未完成，已停止', {
+      detail: { stage, ...(body !== undefined ? { body: shape(body) } : {}), ...(stage === 'ROW' ? { row: shape(row) } : {}) },
+    })
   } finally {
-    im.close()
+    im?.close()
   }
 }

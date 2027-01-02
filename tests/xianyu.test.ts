@@ -815,7 +815,7 @@ describe('xianyu auth', () => {
     expect(r.requests).toHaveLength(1)
   })
 
-  it.each(['ok','limit','stuck','denied','reject'])('WS 最近会话 %s：核对请求及关闭连接，不自动回退',async mode=>{
+  it.each(['ok','limit','stuck','denied','reject','wrapped','badRow','badMore','badBody','falseSuccess','nonDecimal'])('WS 最近会话 %s：核对请求及关闭连接，不自动回退',async mode=>{
     await writeCredential(ctxOf().credential)
     const c=loadCase('xianyu','ws_history_all')
     const script=c.result.server.slice(0,2)
@@ -823,6 +823,13 @@ describe('xianyu auth', () => {
     response.body=mode==='limit'?{code:'400600001'}:{userConvs:[{cid:CID+'@goofish',receiverId:PEER_ID+'@goofish',receiverNick:'test',lastMessage:{contentSummary:'hello'},unreadCount:1}],hasMore:true,nextCursor:mode==='stuck'?100:50}
     if(mode==='denied')response.body={code:403}
     if(mode==='reject')response.code=403
+    const secret = 'PRIVATE_FIXTURE'
+    if(mode==='wrapped') response.body={data:response.body,[secret]:CID,token:secret}
+    if(mode==='badRow') response.body.userConvs.push({cid:{[secret]:CID},session:{sessionId:[secret]}})
+    if(mode==='badMore') response.body.hasMore=secret
+    if(mode==='badBody') response.body=secret
+    if(mode==='falseSuccess') response.body.success=false
+    if(mode==='nonDecimal') response.body.nextCursor='1e1'
     script[1]={...script[1],data:JSON.stringify(response)}
     const {state,restore}=fakeConnect(script)
     try{
@@ -833,7 +840,15 @@ describe('xianyu auth', () => {
       if(mode==='ok'){
         expect(r.result?.env.data).toMatchObject([{id:CID,peer:{id:PEER_ID},last_message:'hello',unread:1}])
         expect(r.result?.env.page).toEqual({cursor:'50',has_more:true})
-      }else expect(r.result?.env.error.code).toBe(mode==='limit'?'RISK_CONTROL':'UPSTREAM')
+      }else {
+        const error=r.result?.env.error
+        expect(error.code).toBe(mode==='limit'?'RISK_CONTROL':'UPSTREAM')
+        const stages: Record<string,string>={limit:'STATUS',stuck:'CURSOR',denied:'STATUS',reject:'REPLY',wrapped:'LIST',badRow:'ROW',badMore:'MORE',badBody:'BODY',falseSuccess:'STATUS',nonDecimal:'CURSOR'}
+        expect(error.detail.stage).toBe(stages[mode])
+        for(const value of [CID,PEER_ID,secret,'hello','token'])expect(JSON.stringify(error)).not.toContain(value)
+        if(mode==='wrapped')expect(error.detail.body.fields.data.fields.userConvs).toMatchObject({type:'array',length:1})
+        if(mode==='badRow')expect(error.detail.row.fields.session.fields.sessionId.type).toBe('array')
+      }
     }finally{restore()}
   })
 

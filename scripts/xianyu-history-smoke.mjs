@@ -28,6 +28,19 @@ if (!mode) {
     assert.equal(row.last_message, '模拟')
     assert.equal(sparse.unread, null)
     assert.equal(id, '90071992547409931234')
+    assert.equal(run('newest', id).data[0].id, id)
+    for (const [scenario, stage] of [
+      ['newestWrapped', 'LIST'],
+      ['newestDenied', 'REPLY'],
+      ['newestLimit', 'STATUS'],
+    ]) {
+      const error = run(scenario, id).error
+      assert.equal(error.detail.stage, stage)
+      assert(!JSON.stringify(error).includes(id))
+      if (scenario === 'newestLimit') assert.equal(error.code, 'RISK_CONTROL')
+      if (scenario === 'newestWrapped') assert.equal(error.detail.body.fields.data.fields.userConvs.length, 1)
+    }
+    console.log('newest --limit 5, shape and rejection redaction OK')
     const baseline = run('recent', id).data
     assert.equal(baseline.state, 'baseline')
     assert.equal(baseline.checkpoint, 'm3')
@@ -132,6 +145,11 @@ if (!mode) {
           assert.deepEqual(f.body[1].actualReceivers, ['2200000999@goofish', '2200000001@goofish'])
           ack(f.headers.mid)
         }
+        if (f.lwp === '/r/Conversation/listNewestPagination') {
+          assert(mode.startsWith('newest'))
+          assert.deepEqual(f.body, [Number.MAX_SAFE_INTEGER, 20])
+          reply(f.headers.mid)
+        }
         if (f.lwp === '/r/MessageManager/listUserMessages') {
           assert.equal(f.body[0], cid)
           reply(f.headers.mid)
@@ -147,6 +165,13 @@ if (!mode) {
           const response = JSON.parse(fixture.result.server[1].data)
           response.headers.mid = await request
           if (mode !== 'mismatch') for (const model of response.body.userMessageModels) model.message.cid = cid
+          if (mode.startsWith('newest')) response.body = { userConvs: [{ cid }], hasMore: false }
+          if (mode === 'newestWrapped') response.body = { data: response.body, PRIVATE_FIXTURE: cid }
+          if (mode === 'newestDenied') {
+            response.code = 401
+            response.body = { reason: 'PRIVATE_FIXTURE' }
+          }
+          if (mode === 'newestLimit') response.body = { code: '400600001', message: 'PRIVATE_FIXTURE' }
           if (mode === 'delta') response.body.userMessageModels[0].message.extension.itemId = '123'
           if (mode === 'empty') response.body.userMessageModels = []
           if (mode === 'invalid') response.body = {}
@@ -161,13 +186,15 @@ if (!mode) {
       },
     }
   })
-  const args = ['recent', 'empty', 'invalid', 'delta'].includes(mode)
-    ? ['recent', process.argv[4], ...(mode === 'delta' ? ['--since-id', 'm1'] : [])]
-    : mode === 'list'
-      ? ['list']
-      : mode === 'reply'
-        ? ['send', '模拟回复', '--conversation', process.argv[4]]
-        : ['history', process.argv[4], '--limit', '1']
+  const args = mode.startsWith('newest')
+    ? ['list', '--source', 'newest', '--limit', '5']
+    : ['recent', 'empty', 'invalid', 'delta'].includes(mode)
+      ? ['recent', process.argv[4], ...(mode === 'delta' ? ['--since-id', 'm1'] : [])]
+      : mode === 'list'
+        ? ['list']
+        : mode === 'reply'
+          ? ['send', '模拟回复', '--conversation', process.argv[4]]
+          : ['history', process.argv[4], '--limit', '1']
   process.argv = [process.execPath, join(root, 'cli/main.js'), 'xianyu', 'msg', ...args, '-a', 'default']
   await load('cli/main.js')
 }
