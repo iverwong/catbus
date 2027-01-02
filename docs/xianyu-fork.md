@@ -1,6 +1,6 @@
-# Catbus 闲鱼维护版 0.3.0-iver.18 候选版
+# Catbus 闲鱼维护版 0.3.0-iver.19 候选版
 
-本版见 [消息修复、能力矩阵与验收](xianyu-iver18.md)。保留 [历史查询](xianyu-history-iver10.md)、[登录脱敏日志](xianyu-login-iver9.md) 和 [离线订单工具](xianyu-orders.md)。不自动部署。
+本版见 [会话恢复、备份与诊断](xianyu-iver19.md)。保留 [历史查询](xianyu-history-iver10.md)、[登录脱敏日志](xianyu-login-iver9.md) 和 [离线订单工具](xianyu-orders.md)。不自动部署。
 基于 cv-cat/catbus 的 v0.3.0（87dfce4），维护分支 iver/0.3.0。沿用 MIT 许可、原命令入口、凭证格式、账号隔离及签名客户端。没有新增运行时依赖。参考 DoLovya/pyxianyu 6d66603（MIT）和 EarthChen/xianyu-sdk-ts abbc1ce（package.json 声明 MIT，未见独立许可证），只核对接口，没有引入其源码或运行时。
 
 ## 安装与回滚
@@ -9,13 +9,13 @@
 
 ```sh
 sha256sum -c SHA256SUMS
-npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.18.tgz
+npm install --prefix ./candidate --ignore-scripts ./catbus-cli-0.3.0-iver.19.tgz
 B=./candidate/node_modules/.bin/catbus
 "$B" --version
 ./candidate/node_modules/.bin/catbus-orders --help
 ```
 
-本轮不要调用线上命令。独立安装不改变现有服务，停用时保留自己的数据文件并停止使用候选路径即可。
+先执行离线检查，在线状态核对条件见恢复手册。独立安装不改变现有服务，停用时保留自己的数据文件并停止使用候选路径即可。
 
 ## 恢复源码、构建和更新
 

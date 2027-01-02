@@ -1,3 +1,4 @@
+import { health } from './session-health.js'
 import { snapshot, annotate, observe } from './recent.js'
 import { handshakeHint } from './handshake.js'
 import { LoginDiagnostic } from './login-diagnostic.js'
@@ -122,15 +123,39 @@ export async function authLogin(ctx: Ctx) {
 
 export async function authStatus(ctx: Ctx): Promise<AuthStatus> {
   const off: AuthStatus = { logged_in: false, user: null, method: null, expires_at: null }
-  const x = new Xianyu(ctx)
-  // 没登录时是一份空凭证，没有 unb
-  if (!x.myId) return off
+  const local = health(ctx.credential)
+  const staged = structuredClone(ctx.credential)
+  const x = new Xianyu({ ...ctx, credential: staged })
+  const report = (reason: string, ok = false) =>
+    ctx.options.diagnose
+      ? { ...off, logged_in: ok, diagnosis: { reason, local, resigned: x.resigned, proxy_configured: Boolean(ctx.config.proxy) } }
+      : off
+  if (ctx.credential.method === 'guest') return report(ctx.account ? 'LOCAL_UNREADABLE' : 'NO_SELECTION')
+  if (
+    ctx.credential.platform !== 'xianyu' ||
+    ctx.credential.endpoint !== 'web' ||
+    ctx.credential.account !== ctx.account ||
+    local.identity !== 'PRESENT'
+  )
+    return report('LOCAL_IDENTITY')
+  const id = x.myId
   try {
-    await api.refreshToken(x)
+    const { data } = await api.refreshToken(x)
+    const ids = [data?.userId, data?.userID, data?.uid].filter((v) => v != null)
+    if (
+      !ids.length ||
+      !ids.every((v) => (typeof v === 'string' || Number.isSafeInteger(v)) && String(v) === id) ||
+      x.myId !== id ||
+      health(staged).identity !== 'PRESENT'
+    )
+      return report('IDENTITY_UNCONFIRMED')
   } catch (err) {
-    if (isAuthError(err)) return off
-    throw err
+    if (isAuthError(err)) return report('SESSION_REJECTED')
+    const code = err instanceof CatbusError ? err.code : 'UPSTREAM'
+    throw new CatbusError(code, '闲鱼状态核对未完成，已停止', { detail: { stage: 'STATUS', resigned: x.resigned } })
   }
+  ctx.credential.scopes = staged.scopes
+  if (ctx.options.diagnose) return report('VERIFIED', true)
   const expires = ['cookie2', 'sgcookie', 'unb'].map((name) => x.jar.cookies.find((c) => c.name === name)?.expires).find((e) => e != null)
   return { logged_in: true, user: x.me(), method: ctx.credential.method, expires_at: n.time(expires) }
 }

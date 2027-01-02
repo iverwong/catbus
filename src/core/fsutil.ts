@@ -15,7 +15,10 @@ export async function ensureDir(dir: string): Promise<void> {
 export async function writeFileAtomic(file: string, data: string | Uint8Array, options: { overwrite?: boolean } = {}): Promise<void> {
   await ensureDir(dirname(file))
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  await writeFile(tmp, data, { mode: 0o600 })
+  await writeFile(tmp, data, { mode: 0o600, flag: 'wx', flush: true }).catch(async (err) => {
+    if (err.code !== 'EEXIST') await rm(tmp, { force: true })
+    throw err
+  })
   try {
     if (options.overwrite === false) {
       await link(tmp, file)

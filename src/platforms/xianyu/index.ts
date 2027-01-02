@@ -26,7 +26,7 @@ export default definePlatform({
       login: { methods: ['qrcode', 'cookie'], default: 'qrcode' },
       commands: {
         'auth login': impl('full', 'authLogin'),
-        'auth status': impl('full', 'authStatus'),
+        'auth status': impl('full', 'authStatus', { options: { diagnose: z.boolean().optional().describe('仅返回脱敏认证阶段及状态') } }),
 
         'user get': impl('partial', 'userGet', { note: '只支持 me；查询他人规划中' }),
         'user items': impl('partial', 'userItems', {

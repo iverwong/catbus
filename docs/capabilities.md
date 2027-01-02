@@ -36,6 +36,7 @@
 | auth status | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 
 - taobao `auth status`：上游没有取当前用户的接口：换一次私信 token 校验，账号信息取自 cookie 里的 unb 和昵称
+- `auth status --diagnose`：xianyu
 
 ## user
 

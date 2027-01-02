@@ -23,12 +23,13 @@ export interface MtopJson<T = any> {
 }
 
 /** 令牌过期 / 为空：响应的 Set-Cookie 已经带来新的 `_m_h5_tk`，换新令牌重签一次。 */
-const TOKEN_RE = /FAIL_SYS_TOKEN_EXOIRED|FAIL_SYS_TOKEN_EMPTY|FAIL_SYS_TOKEN_ILLEGAL|令牌过期|令牌为空/
+const TOKEN_RE = /FAIL_SYS_TOKEN_EXPIRED|FAIL_SYS_TOKEN_EXOIRED|FAIL_SYS_TOKEN_EMPTY|FAIL_SYS_TOKEN_ILLEGAL|令牌过期|令牌为空/
 const SESSION_RE = /FAIL_SYS_SESSION_EXPIRED|SESSION_EXPIRED|FAIL_SYS_LOGIN|未登录|请重新登录|请登录/
 const CAPTCHA_RE = /RGV587_ERROR|FAIL_SYS_USER_VALIDATE/
 const LIMIT_RE = /FAIL_SYS_TRAFFIC_LIMIT|FAIL_SYS_FLOWLIMIT/
 
 export class Xianyu {
+  resigned = false
   readonly http: HttpClient
   readonly jar: CookieJar
 
@@ -94,9 +95,20 @@ export class Xianyu {
    */
   async mtop<T = any>(build: (token: string) => HttpRequest): Promise<MtopJson<T>> {
     for (let attempt = 0; ; attempt++) {
-      const body = await parseJson<MtopJson<T>>(await this.http.request(build(this.token())))
+      const previous = this.token()
+      const body = await parseJson<MtopJson<T>>(await this.http.request(build(previous)))
       const ret = (body.ret ?? []).join(';')
-      if (attempt === 0 && TOKEN_RE.test(ret)) {
+      if (
+        attempt === 0 &&
+        ret.split(';').length === 1 &&
+        TOKEN_RE.test(ret) &&
+        !SESSION_RE.test(ret) &&
+        !CAPTCHA_RE.test(ret) &&
+        !LIMIT_RE.test(ret) &&
+        this.token() &&
+        previous !== this.token()
+      ) {
+        this.resigned = true
         this.ctx.log.debug(`mtop 令牌失效，重签`)
         continue
       }

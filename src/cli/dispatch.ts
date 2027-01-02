@@ -206,12 +206,14 @@ async function runPlatform(platform: Platform, words: string[], parsed: Parsed, 
   // auth login 没有当前账号时登录到 default（AGENTS 5.3），信封里写实际登录的账号
   out.meta.account = identity.account ?? (key === 'auth login' ? 'default' : null)
 
+  const xyStatus = p === 'xianyu' && key === 'auth status'
+  if (xyStatus && options.diagnose) out.meta.account = null
   const needConfirm = typeof command.confirm === 'function' ? command.confirm(options) : command.confirm === true
   if (needConfirm) await confirm(`catbus ${p} ${key} ${argWords.join(' ')}`.trim(), g.yes ?? false)
 
   await readFileOptions(options)
   const network = await resolveNetwork(p, g.proxy)
-  log.debug(`${p} (${endpoint}) ${key}`, { account: identity.account, ...network })
+  if (!(xyStatus && options.diagnose)) log.debug(`${p} (${endpoint}) ${key}`, { account: identity.account, ...network })
   const handler = await command.handler!()
   const controller = new AbortController()
   const ctx: HandlerContext = {
@@ -236,6 +238,20 @@ async function runPlatform(platform: Platform, words: string[], parsed: Parsed, 
 
   // 不支持游客态的端上，游客凭证只在内存里（见 resolveIdentity）
   const snapshot = ctx.credential.account === GUEST && !ep.guest ? null : JSON.stringify(ctx.credential)
+  // Publish a successful status only after the refreshed session is saved.
+  if (xyStatus) {
+    const result = await handler(ctx)
+    try {
+      if (snapshot && (result as {logged_in?:boolean})?.logged_in) {
+        const current = await readCredential(p, endpoint, ctx.credential.account)
+        if (JSON.stringify(current) !== snapshot) throw new Error()
+        if (g.account == null && (await getCurrent(p, endpoint)) !== ctx.credential.account) throw new Error()
+        if (snapshot !== JSON.stringify(ctx.credential)) await writeCredential(ctx.credential)
+      }
+    } catch { throw new CatbusError('ERROR','状态变更未保存，请检查并发及文件权限',{detail:{stage:'SAVE'}}) }
+    out.result(result)
+    return 0
+  }
   try {
     if (command.stream) {
       out.format = 'jsonl'
