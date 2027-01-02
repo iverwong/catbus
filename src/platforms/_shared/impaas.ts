@@ -270,7 +270,7 @@ export class Im {
   async historyPage(cid: string, cursor: string, strict = false): Promise<HistoryPage> {
     if (!this.failure) this.onStage?.('HISTORY_SEND')
     const body = (await this.request(listFrame(this.p, cid, cursor))).body ?? {}
-    if (strict && (!Array.isArray(body.userMessageModels) || (body.code != null && !['0', '200'].includes(String(body.code)))))
+    if (strict && ((body.success != null && ![true, 1, '1', 'true'].includes(body.success)) || !Array.isArray(body.userMessageModels) || (body.code != null && !['0', '200'].includes(String(body.code)))))
       throw new CatbusError('UPSTREAM', '无法确认历史页结构')
     const nextCursor = body.nextCursor == null ? null : String(body.nextCursor)
     const hasMore = Number(body.hasMore) === 1 && nextCursor != null && nextCursor !== cursor

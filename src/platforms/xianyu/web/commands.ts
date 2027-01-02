@@ -457,3 +457,4 @@ export async function msgList(ctx: Ctx) {
     im.close()
   }
 }
+export { msgInquiries } from './inquiries.js'

@@ -94,7 +94,7 @@ function chatExtension(value: unknown): Record<string, unknown> {
 
 // This internal key is used only to reject conflicting rows. Never expose it as an event ID.
 type Unidentified = { blockedCid: string }
-function singleChat(row: any, me: string): Conversation | Unidentified | null {
+function singleChat(row: any, me: string, target?: string): Conversation | Unidentified | null {
   const user = row.singleChatUserConversation
   const chat = user?.singleChatConversation
   if (![1, '1'].includes(row.type)) throw new RowFailure('TYPE_UNSUPPORTED')
@@ -109,8 +109,7 @@ function singleChat(row: any, me: string): Conversation | Unidentified | null {
     if (a !== me) throw new RowFailure('SELF_NOT_MEMBER')
     if (![1, '1'].includes(user.visible)) throw new RowFailure('VISIBILITY_UNKNOWN')
     const extension = chatExtension(chat.extension)
-    if (extension.itemSellerId != null && memberId(extension.itemSellerId, 'SELLER_FORMAT') !== me)
-      throw new RowFailure('SELLER_CONFLICT')
+    if (extension.itemSellerId != null && memberId(extension.itemSellerId, 'SELLER_FORMAT') !== me) throw new RowFailure('SELLER_CONFLICT')
     return { blockedCid: id }
   }
   const b = memberId(chat.pairSecond, 'SECOND_FORMAT')
@@ -123,6 +122,10 @@ function singleChat(row: any, me: string): Conversation | Unidentified | null {
   const seller = extension.itemSellerId
   if (seller != null && ![a, b].includes(memberId(seller, 'SELLER_FORMAT'))) throw new RowFailure('SELLER_CONFLICT')
 
+  if (target && item === target) {
+    if (![1, '1'].includes(user.visible)) throw new RowFailure('VISIBILITY_UNKNOWN')
+    if (seller != null && participant(seller) !== me) throw new RowFailure('SELLER_CONFLICT')
+  }
   const last = user.lastMessage
   const msg = last?.message
   const ext = msg?.extension
@@ -149,7 +152,7 @@ function singleChat(row: any, me: string): Conversation | Unidentified | null {
   return Object.assign(conv, { item_id: item, red_point: Number.isSafeInteger(user.redPoint) && user.redPoint >= 0 ? user.redPoint : null })
 }
 
-function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) {
+function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void, target?: string) {
   if (!Array.isArray(list)) invalid()
   const out = new Map<string, Conversation | { status: 'unidentified'; actionable: false }>()
   let partial = false
@@ -157,7 +160,7 @@ function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) 
   for (const row of list) {
     inspecting?.(row)
     if (inspecting && row && Object.hasOwn(row, 'singleChatUserConversation')) {
-      const conv = singleChat(row, myId)
+      const conv = singleChat(row, myId, target)
       if (!conv) continue
       if ('blockedCid' in conv) {
         if (flat || out.has(conv.blockedCid)) throw new RowFailure('ROW_CONFLICT')
@@ -167,10 +170,11 @@ function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) 
       }
       const prior = out.get(conv.id)
       if (prior && (!('id' in prior) || prior.peer?.id !== conv.peer?.id)) throw new RowFailure('ROW_CONFLICT')
+      if (target && prior && 'item_id' in prior && 'item_id' in conv && prior.item_id !== conv.item_id) throw new RowFailure('ROW_CONFLICT')
       if (!prior) out.set(conv.id, conv)
       continue
     }
-    if (partial) throw new RowFailure('ROW_CONFLICT')
+    if (partial || target) throw new RowFailure('ROW_CONFLICT')
     flat = true
     const session = row?.session ?? row
     const id = plainId(field(session?.sessionId ?? session?.cid))
@@ -294,7 +298,7 @@ function shape(value: unknown, depth = 0): unknown {
   }
 }
 
-export async function newest(x: Xianyu, cursor: string | null) {
+export async function newest(x: Xianyu, cursor: string | null, target?: string) {
   const raw = cursor ?? FIRST_CURSOR
   const start = Number(raw)
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(start) || start <= 0) throw new CatbusError('USAGE', '请使用 newest 返回的正整数游标')
@@ -317,9 +321,14 @@ export async function newest(x: Xianyu, cursor: string | null) {
     stage = 'LIST'
     if (!Array.isArray(body.userConvs)) invalid()
     stage = 'ROW'
-    const list = rows(body.userConvs, x.myId, (value) => {
-      row = value
-    })
+    const list = rows(
+      body.userConvs,
+      x.myId,
+      (value) => {
+        row = value
+      },
+      target,
+    )
     stage = 'MORE'
     if (!more(body)) return paged(list, null, false)
     stage = 'CURSOR'

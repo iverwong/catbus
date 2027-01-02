@@ -228,6 +228,7 @@ catbus xianyu item get <id> -e app           # app 端尚未实现：NOT_IMPLEME
 
 闲鱼维护分支扩展 item edit、downshelf、reshelf、polish，全部遵守 4.11 的确认要求。
 闲鱼只读扩展 `msg recent <conversation> [--since-id <id>]` 只核对单会话首屏，返回 state、latest、checkpoint 和 incoming_since，不推断平台未读。
+闲鱼只读扩展 `msg inquiries <item> [--max-chats 1|2] [--since <checkpoints>]` 核对本人在售商品，仅读一页目录及至多两个匹配会话首屏。
 
 平台特有、没有跨平台对应物的能力，才用扩展：可以在通用 resource 上加 action，也可以新增 resource。**新增扩展前先登记到本节，再写代码。**
 

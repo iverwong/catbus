@@ -82,6 +82,34 @@ if (!mode) {
       if (scenario === 'newestWrapped') assert.equal(error.detail.body.fields.data.fields.userConvs.length, 1)
     }
     console.log('newest --limit 5, shape and rejection redaction OK')
+    const batch = run('shop').data
+    assert.equal(batch.coverage, 'partial')
+    assert.equal(batch.matched_count, 3)
+    assert.equal(batch.checked_count, 1)
+    const first = batch.conversations[0]
+    assert.equal(first.state, 'baseline')
+    assert.equal(first.incoming_since, null)
+    assert.equal(first.unread, null)
+    const next = run('shopNext', first.checkpoint).data
+    assert.equal(next.checked_count, 2)
+    assert.equal(next.conversations[0].state, 'matched')
+    assert.deepEqual(
+      next.conversations[0].incoming_since.map((m) => m.id),
+      ['m3'],
+    )
+    assert.equal(next.conversations[1].state, 'baseline')
+    assert.equal(run('shopNone').data.checked_count, 0)
+    for (const [scenario, stage] of [
+      ['shopSold', 'ITEM'],
+      ['shopForeign', 'ITEM'],
+      ['shopSeller', 'ROW'],
+      ['shopDenied', 'STATUS'],
+      ['shopBad', 'HISTORY'],
+    ]) {
+      const error = run(scenario).error
+      assert.equal(error.detail.stage, stage)
+    }
+    console.log('inquiries item, directory, limits, checkpoint, refusals OK')
     const baseline = run('recent', id).data
     assert.equal(baseline.state, 'baseline')
     assert.equal(baseline.checkpoint, 'm3')
@@ -142,7 +170,20 @@ if (!mode) {
     credential.scopes.main.cookies = parseCookieInput('unb=2200000001; cookie2=fake; _m_h5_tk=sample_1790003600000', '.goofish.com')
     await writeCredential(credential)
   }
+  const shop = mode.startsWith('shop')
+  let connections = 0
   mockSender((p) => {
+    if (shop && String(p.url).includes('mtop.taobao.idle.pc.detail'))
+      return fakeResponse(
+        {
+          ret: ['SUCCESS'],
+          data: {
+            itemDO: { itemId: '123', itemStatus: mode === 'shopSold' ? 1 : 0 },
+            sellerDO: { sellerId: mode === 'shopForeign' ? '17' : '2200000001' },
+          },
+        },
+        { status: 200, url: p.url },
+      )
     if (mode === 'token') throw Object.assign(Error('timeout PRIVATE_FIXTURE'), { name: 'AbortError' })
     const body =
       mode === 'list'
@@ -172,6 +213,8 @@ if (!mode) {
     if (mode === 'tls') throw new CatbusError('NETWORK', 'invalid peer certificate: UnknownIssuer PRIVATE_FIXTURE', { detail: { kind: 'tls' } })
     if (mode === 'blocked') throw new CatbusError('NETWORK', 'HTTP error: 403 Forbidden PRIVATE_FIXTURE', { detail: { kind: 'connect' } })
     if (mode === 'connect') throw Error('PRIVATE_FIXTURE')
+    const socket = connections++
+    const target = socket === 2 ? '456@goofish' : cid
     let ack
     const sent = new Promise((r) => (ack = r))
     let reply, stop
@@ -187,12 +230,12 @@ if (!mode) {
           ack(f.headers.mid)
         }
         if (f.lwp === '/r/Conversation/listNewestPagination') {
-          assert(mode.startsWith('newest'))
+          assert(mode.startsWith('newest') || (shop && socket === 0))
           assert.deepEqual(f.body, [Number.MAX_SAFE_INTEGER, 20])
           reply(f.headers.mid)
         }
         if (f.lwp === '/r/MessageManager/listUserMessages') {
-          assert.equal(f.body[0], cid)
+          assert.equal(f.body[0], target)
           reply(f.headers.mid)
         }
       },
@@ -254,6 +297,31 @@ if (!mode) {
             response.body = { reason: 'PRIVATE_FIXTURE' }
           }
           if (mode === 'newestLimit') response.body = { code: '400600001', message: 'PRIVATE_FIXTURE' }
+          if (shop && !socket) {
+            const make = (key, itemId) => ({
+              type: 1,
+              singleChatUserConversation: {
+                visible: 1,
+                singleChatConversation: {
+                  cid: key,
+                  pairFirst: '2200000001',
+                  pairSecond: '2200000999',
+                  extension: { itemId, itemSellerId: mode === 'shopSeller' ? '2200000999' : '2200000001' },
+                },
+              },
+            })
+            const one = make(cid, '123')
+            response.body = {
+              userConvs: mode === 'shopNone' ? [make('321', '456')] : [make('321', '456'), one, one, make('456', '123'), make('789', '123')],
+              hasMore: 1,
+              nextCursor: 123,
+            }
+            if (mode === 'shopDenied') response.body.code = 403
+          } else if (shop) {
+            for (const model of response.body.userMessageModels) model.message.cid = target
+            if (mode === 'shop') response.body.userMessageModels.shift()
+            if (mode === 'shopBad') response.body.userMessageModels[0].message.extension.itemId = '999'
+          }
           if (mode === 'delta') response.body.userMessageModels[0].message.extension.itemId = '123'
           if (mode === 'empty') response.body.userMessageModels = []
           if (mode === 'invalid') response.body = {}
@@ -268,15 +336,17 @@ if (!mode) {
       },
     }
   })
-  const args = mode.startsWith('newest')
-    ? ['list', '--source', 'newest', '--limit', '5']
-    : ['recent', 'empty', 'invalid', 'delta'].includes(mode)
-      ? ['recent', process.argv[4], ...(mode === 'delta' ? ['--since-id', 'm1'] : [])]
-      : mode === 'list'
-        ? ['list']
-        : mode === 'reply'
-          ? ['send', '模拟回复', '--conversation', process.argv[4]]
-          : ['history', process.argv[4], '--limit', '1']
+  const args = shop
+    ? ['inquiries', '123', ...(mode === 'shopNext' ? ['--max-chats', '2', '--since', process.argv[4]] : [])]
+    : mode.startsWith('newest')
+      ? ['list', '--source', 'newest', '--limit', '5']
+      : ['recent', 'empty', 'invalid', 'delta'].includes(mode)
+        ? ['recent', process.argv[4], ...(mode === 'delta' ? ['--since-id', 'm1'] : [])]
+        : mode === 'list'
+          ? ['list']
+          : mode === 'reply'
+            ? ['send', '模拟回复', '--conversation', process.argv[4]]
+            : ['history', process.argv[4], '--limit', '1']
   process.argv = [process.execPath, join(root, 'cli/main.js'), 'xianyu', 'msg', ...args, '-a', 'default']
   await load('cli/main.js')
 }

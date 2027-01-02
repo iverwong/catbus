@@ -78,6 +78,16 @@ export default definePlatform({
           note: '默认读取会话摘要，--source newest 使用实验性 WS 分页，--seconds 只监听新来信',
           options: { source: z.enum(['sync', 'newest']).optional(), seconds: z.number().int().min(1).max(60).optional() },
         }),
+        'msg inquiries': impl('partial', 'msgInquiries', {
+          summary: '核对本人在售商品的部分来信（目录首屏，最多两个匹配会话）',
+          args: [{ name: 'item', summary: '本人在售商品数字 ID' }],
+          auth: 'required',
+          output: '{coverage,matched_count,conversations}',
+          options: {
+            maxChats: z.number().int().min(1).max(2).default(1).describe('最多读取几个匹配会话首屏'),
+            since: z.string().regex(/^[a-f0-9]{64}\.[a-f0-9]{64}(,[a-f0-9]{64}\.[a-f0-9]{64}){0,19}$/).optional().describe('同账号同商品的检查点，多个以逗号分隔'),
+          },
+        }),
         'msg recent': impl('partial', 'msgRecent', {
           summary: '单会话首屏，按已见消息 ID 检查增量（不推断未读）',
           args: [{ name: 'conversation', summary: '会话 ID' }],
