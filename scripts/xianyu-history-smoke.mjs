@@ -40,6 +40,26 @@ if (!mode) {
     assert.equal(nested.page.has_more, true)
     const failed = run('newestWrong', id).error
     assert.equal(failed.detail.stage, 'ROW')
+    assert.equal(failed.detail.reason, 'SELF_NOT_MEMBER')
+    for (const [scenario, reason, format] of [
+      ['newestType', 'TYPE_UNSUPPORTED'],
+      ['newestVisibility', 'VISIBILITY_UNKNOWN'],
+      ['newestCid', 'CID_FORMAT', 'OTHER_SUFFIX'],
+      ['newestFirst', 'FIRST_FORMAT', 'ZERO'],
+      ['newestSecond', 'SECOND_FORMAT', 'LEADING_ZERO'],
+      ['newestSeller', 'SELLER_FORMAT', 'NON_DECIMAL'],
+      ['newestMismatch', 'SELLER_CONFLICT'],
+      ['newestEncoded', 'SELLER_CONFLICT'],
+      ['newestInvalid', 'EXTENSION_INVALID'],
+    ]) {
+      const failure = run(scenario, id)
+      assert.equal(failure.data, null)
+      assert.equal(failure.error.detail.stage, 'ROW')
+      assert.equal(failure.error.detail.reason, reason)
+      assert.equal(failure.error.detail.id_class, format)
+      for (const sensitive of [id, '2200000001', '2200000999']) assert(!JSON.stringify(failure.error).includes(sensitive))
+      if (!['newestEncoded', 'newestInvalid'].includes(scenario)) assert.deepEqual(failure.error.detail.row, failed.detail.row)
+    }
     assert.equal(failed.detail.row.fields.singleChatUserConversation.fields.singleChatConversation.fields.cid, 'string')
     assert(!JSON.stringify(failed).includes(id))
     for (const [scenario, stage] of [
@@ -179,7 +199,7 @@ if (!mode) {
           response.headers.mid = await request
           if (mode !== 'mismatch') for (const model of response.body.userMessageModels) model.message.cid = cid
           if (mode.startsWith('newest')) response.body = { userConvs: [{ cid }], hasMore: false }
-          if (mode === 'newestSingle' || mode === 'newestWrong') {
+          if (mode.startsWith('newest') && !['newest', 'newestWrapped', 'newestDenied', 'newestLimit'].includes(mode)) {
             const userConvs = Array.from({ length: 20 }, (_, i) => {
               const key = i ? String(i) : cid
               return {
@@ -197,6 +217,23 @@ if (!mode) {
                 },
               }
             })
+            if (mode !== 'newestSingle') {
+              const row = userConvs[0],
+                u = row.singleChatUserConversation,
+                chat = u.singleChatConversation
+              delete u.lastMessage
+              Object.assign(u, { visible: 1, topRank: 0, modifyTime: 1700000000000, extraA: 0, extraB: 0 })
+              Object.assign(chat, { createAt: 1700000000000, extraA: 0, extraB: 0 })
+              if (mode === 'newestType') row.type = 9
+              if (mode === 'newestVisibility') u.visible = 9
+              if (mode === 'newestCid') chat.cid = '123@PRIVATE_FIXTURE'
+              if (mode === 'newestFirst') chat.pairFirst = '0@goofish'
+              if (mode === 'newestSecond') chat.pairSecond = '0123'
+              if (mode === 'newestSeller') chat.extension.itemSellerId = 'PRIVATE_FIXTURE'
+              if (mode === 'newestMismatch') chat.extension.itemSellerId = '987'
+              if (mode === 'newestEncoded') chat.extension = JSON.stringify({ itemSellerId: '987' })
+              if (mode === 'newestInvalid') chat.extension = '{PRIVATE_FIXTURE'
+            }
             response.body = { userConvs, hasMore: 1, nextCursor: 1700000000000 }
           }
           if (mode === 'newestWrapped') response.body = { data: response.body, PRIVATE_FIXTURE: cid }

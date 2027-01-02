@@ -1,3 +1,4 @@
+import { jsonLoads } from '../../../core/py.js'
 import { CatbusError } from '../../../core/errors.js'
 import * as n from '../../../core/normalize.js'
 import { paged } from '../../../core/toolkit.js'
@@ -36,19 +37,80 @@ function participant(raw: any) {
   return numericId(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.uid : raw)
 }
 
+type RowReason =
+  | 'TYPE_UNSUPPORTED'
+  | 'CHAT_STRUCTURE'
+  | 'MIXED_ENVELOPE'
+  | 'VISIBILITY_UNKNOWN'
+  | 'CID_FORMAT'
+  | 'FIRST_FORMAT'
+  | 'SECOND_FORMAT'
+  | 'PAIR_DUPLICATE'
+  | 'SELF_FORMAT'
+  | 'SELF_NOT_MEMBER'
+  | 'EXTENSION_INVALID'
+  | 'SELLER_FORMAT'
+  | 'SELLER_CONFLICT'
+
+function idClass(value: unknown) {
+  if (value == null || value === '') return 'MISSING'
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? 'NON_POSITIVE' : 'UNSAFE_NUMBER'
+  if (typeof value !== 'string') return 'NON_SCALAR'
+  if (/^0(?:@goofish)?$/.test(value)) return 'ZERO'
+  if (/^0\d+(?:@goofish)?$/.test(value)) return 'LEADING_ZERO'
+  if (/^[1-9]\d*@/.test(value)) return 'OTHER_SUFFIX'
+  return 'NON_DECIMAL'
+}
+
+// Only this local exception can supply extra diagnostic fields. Never propagate server detail.
+class RowFailure extends Error {
+  constructor(
+    readonly reason: RowReason,
+    readonly format?: ReturnType<typeof idClass>,
+  ) {
+    super('Invalid conversation row')
+  }
+}
+
+function memberId(raw: any, reason: 'FIRST_FORMAT' | 'SECOND_FORMAT' | 'SELLER_FORMAT') {
+  const id = participant(raw)
+  if (!id) throw new RowFailure(reason, idClass(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.uid : raw))
+  return id
+}
+
+function chatExtension(value: unknown): Record<string, unknown> {
+  if (value == null) return {}
+  if (typeof value === 'string' && value.length <= 65536) {
+    try {
+      value = jsonLoads(value)
+    } catch {
+      throw new RowFailure('EXTENSION_INVALID')
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RowFailure('EXTENSION_INVALID')
+  return value as Record<string, unknown>
+}
+
 function singleChat(row: any, me: string): Conversation | null {
   const user = row.singleChatUserConversation
   const chat = user?.singleChatConversation
-  if (![1, '1'].includes(row.type) || !chat || row.cid != null || row.sessionId != null || row.session != null) invalid()
-  if (user.visible != null && ![1, '1'].includes(user.visible)) return null
+  if (![1, '1'].includes(row.type)) throw new RowFailure('TYPE_UNSUPPORTED')
+  if (!chat || typeof chat !== 'object' || Array.isArray(chat)) throw new RowFailure('CHAT_STRUCTURE')
+  if (row.cid != null || row.sessionId != null || row.session != null) throw new RowFailure('MIXED_ENVELOPE')
+  if ([0, '0'].includes(user.visible)) return null
+  if (user.visible != null && ![1, '1'].includes(user.visible)) throw new RowFailure('VISIBILITY_UNKNOWN')
   const id = numericId(chat.cid)
-  const a = participant(chat.pairFirst)
-  const b = participant(chat.pairSecond)
-  if (!id || !a || !b || a === b || (me !== a && me !== b)) invalid()
+  if (!id) throw new RowFailure('CID_FORMAT', idClass(chat.cid))
+  const a = memberId(chat.pairFirst, 'FIRST_FORMAT')
+  const b = memberId(chat.pairSecond, 'SECOND_FORMAT')
+  if (a === b) throw new RowFailure('PAIR_DUPLICATE')
+  if (!/^[1-9]\d*$/.test(me)) throw new RowFailure('SELF_FORMAT')
+  if (me !== a && me !== b) throw new RowFailure('SELF_NOT_MEMBER')
   const peer = me === a ? b : a
-  const item = numericId(chat.extension?.itemId)
-  const seller = chat.extension?.itemSellerId
-  if (seller != null && ![a, b].includes(participant(seller) ?? '')) invalid()
+  const extension = chatExtension(chat.extension)
+  const item = numericId(extension.itemId)
+  const seller = extension.itemSellerId
+  if (seller != null && ![a, b].includes(memberId(seller, 'SELLER_FORMAT'))) throw new RowFailure('SELLER_CONFLICT')
 
   const last = user.lastMessage
   const msg = last?.message
@@ -243,7 +305,17 @@ export async function newest(x: Xianyu, cursor: string | null) {
     // Even errors without detail can carry server text, notably an IM 401.
     const code = err instanceof CatbusError ? err.code : 'UPSTREAM'
     throw new CatbusError(code, '闲鱼最近会话查询未完成，已停止', {
-      detail: { stage, ...(body !== undefined ? { body: shape(body) } : {}), ...(stage === 'ROW' ? { row: shape(row) } : {}) },
+      detail: {
+        stage,
+        ...(body !== undefined ? { body: shape(body) } : {}),
+        ...(stage === 'ROW'
+          ? {
+              row: shape(row),
+              reason: err instanceof RowFailure ? err.reason : 'ROW_OTHER',
+              ...(err instanceof RowFailure && err.format ? { id_class: err.format } : {}),
+            }
+          : {}),
+      },
     })
   } finally {
     im?.close()

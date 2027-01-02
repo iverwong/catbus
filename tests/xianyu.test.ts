@@ -861,6 +861,7 @@ describe('xianyu auth', () => {
     'wrongType',
     'unsafe',
     'longWireId',
+    'jsonExtension',
     'hidden',
     'wrongCid',
     'wrongSender',
@@ -894,6 +895,7 @@ describe('xianyu auth', () => {
       PRIVATE_FIXTURE: CID,
     }
     const row = mode === 'unknown' ? { PRIVATE_FIXTURE: CID, [CID]: chat } : { type: mode === 'wrongType' ? 2 : 1, singleChatUserConversation: user }
+    if (mode === 'jsonExtension') Object.assign(chat, {extension:JSON.stringify(chat.extension)})
     response.body = { userConvs: [row, row], hasMore: 0, nextCursor: 10 }
     script[1] = { ...script[1], data: mode === 'longWireId' ? JSON.stringify(response).replaceAll(JSON.stringify(chat.cid), '90071992547409931237') : JSON.stringify(response) }
     const { state, restore } = fakeConnect(script)
@@ -902,12 +904,18 @@ describe('xianyu auth', () => {
       expect(r.requests).toHaveLength(1)
       expect(state.closed).toBe(true)
       const env = r.result!.env
+      if (mode === 'jsonExtension') {
+        expect(env.data).toMatchObject([{id:CID,item_id:'90071992547409931234'}])
+        return
+      }
       if (mode === 'longWireId') {
         expect(env.data).toMatchObject([{ id: '90071992547409931237', last_message: null }])
         return
       }
       if (['wrongOwner', 'duplicate', 'otherSeller', 'wrongType', 'unsafe', 'unknown'].includes(mode)) {
         expect(env.error.detail.stage).toBe('ROW')
+        const reasons:Record<string,string>={wrongOwner:'SELF_NOT_MEMBER',duplicate:'PAIR_DUPLICATE',otherSeller:'SELLER_CONFLICT',wrongType:'TYPE_UNSUPPORTED',unsafe:'CID_FORMAT',unknown:'ROW_OTHER'}
+        expect(env.error.detail.reason).toBe(reasons[mode])
         for (const secret of [CID, MY_ID, PEER_ID, 'PRIVATE_FIXTURE', chat.extension.itemId]) expect(JSON.stringify(env.error)).not.toContain(secret)
         if (mode !== 'unknown')
           expect(env.error.detail.row.fields.singleChatUserConversation.fields.singleChatConversation.fields.cid).toBe(typeof chat.cid)
