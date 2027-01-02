@@ -942,6 +942,101 @@ describe('xianyu auth', () => {
     }
   })
 
+  it.each([
+    'plain',
+    'qualified',
+    'cut',
+    'foreign',
+    'seller',
+    'missingVisibility',
+    'zeroFirst',
+    'number',
+    'invalid',
+    'collision',
+    'reverseCollision',
+    'mixed',
+    'laterError',
+    'denied',
+  ])('newest zero participant %s', async (mode) => {
+    await writeCredential(ctxOf().credential)
+    const c = loadCase('xianyu', 'ws_history_all')
+    const script = c.result.server.slice(0, 2)
+    const response = JSON.parse(script[1].data)
+    const marker = 'PRIVATE_FIXTURE'
+    const ordinary = (cid: string) => ({
+      type: 1,
+      singleChatUserConversation: { visible: 1, singleChatConversation: { cid, pairFirst: MY_ID, pairSecond: PEER_ID } },
+    })
+    const before = ordinary('123'),
+      after = ordinary('456')
+    const event = {
+      type: 1,
+      singleChatUserConversation: {
+        visible: mode === 'missingVisibility' ? undefined : 1,
+        redPoint: 8,
+        singleChatConversation: {
+          cid: CID,
+          pairFirst: mode === 'foreign' ? PEER_ID : mode === 'zeroFirst' ? '0' : MY_ID + '@goofish',
+          pairSecond: mode === 'qualified' ? '0@goofish' : mode === 'number' ? 0 : mode === 'invalid' ? '0@other' : '0',
+          extension: { itemSellerId: mode === 'seller' ? PEER_ID : MY_ID, itemId: '99999' },
+        },
+        lastMessage: { msgStatus: 1, message: { cid: CID, extension: { reminderContent: marker } } },
+      },
+    }
+    if (mode === 'laterError') after.singleChatUserConversation.singleChatConversation.pairFirst = '42'
+    const userConvs = [
+      mode === 'collision' ? ordinary(CID) : before,
+      event,
+      mode === 'reverseCollision' ? ordinary(CID) : mode === 'mixed' ? { cid: '789' } : after,
+    ]
+    response.body = { userConvs, hasMore: 0, ...(mode === 'denied' ? { code: 403 } : {}) }
+    script[1] = { ...script[1], data: JSON.stringify(response) }
+    const { state, restore } = fakeConnect(script)
+    try {
+      const r = await replay(c, () => cli('xianyu', 'msg', 'list', '--source', 'newest', '--limit', mode === 'cut' ? '1' : '5', '-a', 'default'))
+      expect(r.requests).toHaveLength(1)
+      expect(state.closed).toBe(true)
+      expect(
+        state.sent
+          .map((s) => JSON.parse(s))
+          .filter((f) => f.lwp?.startsWith('/r/') && f.lwp !== '/r/SyncStatus/ackDiff')
+          .map((f) => f.lwp),
+      ).toEqual(['/r/Conversation/listNewestPagination'])
+      const env = r.result!.env
+      for (const secret of [CID, marker, '99999']) expect(JSON.stringify(env)).not.toContain(secret)
+      if (['plain', 'qualified', 'cut'].includes(mode)) {
+        expect(env.data[0]).toMatchObject({ id: '123', coverage: 'partial' })
+        if (mode === 'cut') {
+          expect(env.data).toHaveLength(1)
+          return
+        }
+        expect(env.data[1]).toEqual({ status: 'unidentified', actionable: false, coverage: 'partial' })
+        expect(env.data[2]).toMatchObject({ id: '456', peer: { id: PEER_ID }, coverage: 'partial' })
+        return
+      }
+      expect(env.data).toBeNull()
+      if (mode === 'denied') {
+        expect(env.error.detail.stage).toBe('STATUS')
+        return
+      }
+      const reasons: Record<string, string> = {
+        foreign: 'SELF_NOT_MEMBER',
+        seller: 'SELLER_CONFLICT',
+        missingVisibility: 'VISIBILITY_UNKNOWN',
+        zeroFirst: 'FIRST_FORMAT',
+        number: 'SECOND_FORMAT',
+        invalid: 'SECOND_FORMAT',
+        collision: 'ROW_CONFLICT',
+        reverseCollision: 'ROW_CONFLICT',
+        mixed: 'ROW_CONFLICT',
+        laterError: 'SELF_NOT_MEMBER',
+      }
+      expect(env.error.detail.reason).toBe(reasons[mode])
+    } finally {
+      restore()
+    }
+  })
+
   it('近期会话只接收推送，连接按时关闭', async()=>{
     await writeCredential(ctxOf().credential)
     const c=loadCase('xianyu','ws_listen')

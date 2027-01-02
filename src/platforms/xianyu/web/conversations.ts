@@ -51,6 +51,7 @@ type RowReason =
   | 'EXTENSION_INVALID'
   | 'SELLER_FORMAT'
   | 'SELLER_CONFLICT'
+  | 'ROW_CONFLICT'
 
 function idClass(value: unknown) {
   if (value == null || value === '') return 'MISSING'
@@ -91,7 +92,9 @@ function chatExtension(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function singleChat(row: any, me: string): Conversation | null {
+// This internal key is used only to reject conflicting rows. Never expose it as an event ID.
+type Unidentified = { blockedCid: string }
+function singleChat(row: any, me: string): Conversation | Unidentified | null {
   const user = row.singleChatUserConversation
   const chat = user?.singleChatConversation
   if (![1, '1'].includes(row.type)) throw new RowFailure('TYPE_UNSUPPORTED')
@@ -102,6 +105,14 @@ function singleChat(row: any, me: string): Conversation | null {
   const id = numericId(chat.cid)
   if (!id) throw new RowFailure('CID_FORMAT', idClass(chat.cid))
   const a = memberId(chat.pairFirst, 'FIRST_FORMAT')
+  if (chat.pairSecond === '0' || chat.pairSecond === '0@goofish') {
+    if (a !== me) throw new RowFailure('SELF_NOT_MEMBER')
+    if (![1, '1'].includes(user.visible)) throw new RowFailure('VISIBILITY_UNKNOWN')
+    const extension = chatExtension(chat.extension)
+    if (extension.itemSellerId != null && memberId(extension.itemSellerId, 'SELLER_FORMAT') !== me)
+      throw new RowFailure('SELLER_CONFLICT')
+    return { blockedCid: id }
+  }
   const b = memberId(chat.pairSecond, 'SECOND_FORMAT')
   if (a === b) throw new RowFailure('PAIR_DUPLICATE')
   if (!/^[1-9]\d*$/.test(me)) throw new RowFailure('SELF_FORMAT')
@@ -140,14 +151,27 @@ function singleChat(row: any, me: string): Conversation | null {
 
 function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) {
   if (!Array.isArray(list)) invalid()
-  const out = new Map<string, Conversation>()
+  const out = new Map<string, Conversation | { status: 'unidentified'; actionable: false }>()
+  let partial = false
+  let flat = false
   for (const row of list) {
     inspecting?.(row)
     if (inspecting && row && Object.hasOwn(row, 'singleChatUserConversation')) {
       const conv = singleChat(row, myId)
-      if (conv && !out.has(conv.id)) out.set(conv.id, conv)
+      if (!conv) continue
+      if ('blockedCid' in conv) {
+        if (flat || out.has(conv.blockedCid)) throw new RowFailure('ROW_CONFLICT')
+        partial = true
+        out.set(conv.blockedCid, { status: 'unidentified', actionable: false })
+        continue
+      }
+      const prior = out.get(conv.id)
+      if (prior && (!('id' in prior) || prior.peer?.id !== conv.peer?.id)) throw new RowFailure('ROW_CONFLICT')
+      if (!prior) out.set(conv.id, conv)
       continue
     }
+    if (partial) throw new RowFailure('ROW_CONFLICT')
+    flat = true
     const session = row?.session ?? row
     const id = plainId(field(session?.sessionId ?? session?.cid))
     if (!id) invalid()
@@ -173,7 +197,10 @@ function rows(list: unknown, myId: string, inspecting?: (row: unknown) => void) 
     })
     out.set(id, Object.assign(conversation, { item_id: itemId }))
   }
-  return [...out.values()]
+  // Keep the warning even if CLI pagination cuts off the marker itself.
+  const result = [...out.values()]
+  if (partial) for (const entry of result) Object.assign(entry, { coverage: 'partial' })
+  return result
 }
 
 function more(body: any) {

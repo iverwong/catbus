@@ -38,6 +38,14 @@ if (!mode) {
     assert.equal(nested.data[0].item_id, '123')
     assert.equal(nested.data[0].last_message, '模拟')
     assert.equal(nested.page.has_more, true)
+    const mixed = run('newestZero', id)
+    assert.equal(mixed.data.length, 5)
+    assert.deepEqual(mixed.data[0], { status: 'unidentified', actionable: false, coverage: 'partial' })
+    assert(!JSON.stringify(mixed).includes(id))
+    assert.equal(mixed.data[1].id, '1')
+    assert.equal(mixed.data[1].coverage, 'partial')
+    assert.equal(mixed.data[1].peer.id, '2200000999')
+    assert.equal(mixed.page.cursor, '#skip=5')
     const failed = run('newestWrong', id).error
     assert.equal(failed.detail.stage, 'ROW')
     assert.equal(failed.detail.reason, 'SELF_NOT_MEMBER')
@@ -227,6 +235,10 @@ if (!mode) {
               if (mode === 'newestType') row.type = 9
               if (mode === 'newestVisibility') u.visible = 9
               if (mode === 'newestCid') chat.cid = '123@PRIVATE_FIXTURE'
+              if (mode === 'newestZero') {
+                chat.pairSecond = '0@goofish'
+                chat.extension.itemId = 'PRIVATE_FIXTURE'
+              }
               if (mode === 'newestFirst') chat.pairFirst = '0@goofish'
               if (mode === 'newestSecond') chat.pairSecond = '0123'
               if (mode === 'newestSeller') chat.extension.itemSellerId = 'PRIVATE_FIXTURE'
